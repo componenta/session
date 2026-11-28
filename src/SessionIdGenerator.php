@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Componenta\Session;
 
+use Componenta\Stdlib\RandomToken;
+
 final class SessionIdGenerator implements SessionIdGeneratorInterface
 {
     public function __construct(
@@ -12,6 +14,6 @@ final class SessionIdGenerator implements SessionIdGeneratorInterface
 
     public function generate(): SessionId
     {
-        return new SessionId(bin2hex(random_bytes($this->length)));
+        return new SessionId(RandomToken::generateHex($this->length));
     }
 }

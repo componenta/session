@@ -58,7 +58,7 @@ $id = new SessionId('abc123');
 (string) $id; // abc123
 ```
 
-Empty ids are rejected. `SessionIdGenerator` creates new ids for fresh and regenerated sessions.
+Empty ids are rejected. `SessionIdGenerator` creates new ids for fresh and regenerated sessions using `componenta/random-token`. Its length argument is the raw random byte count (32 by default); the resulting ID is lowercase hexadecimal.
 
 ## Lifecycle Manager
 
