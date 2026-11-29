@@ -7,7 +7,7 @@ namespace Componenta\Session;
 use Componenta\Clock\Clock;
 use Componenta\Session\Exception\SessionConflictException;
 use Componenta\Session\Exception\SessionException;
-use Componenta\Session\Serializer\PhpSerializer;
+use Componenta\Session\Serializer\JsonSerializer;
 use Componenta\Session\Serializer\SessionSerializerInterface;
 use Componenta\Session\Storage\VersionedSessionStorageInterface;
 use Psr\Clock\ClockInterface;
@@ -24,7 +24,7 @@ final class SessionManager implements SessionManagerInterface
 
     public function __construct(
         private readonly VersionedSessionStorageInterface $storage,
-        private readonly SessionSerializerInterface $serializer = new PhpSerializer(),
+        private readonly SessionSerializerInterface $serializer = new JsonSerializer(),
         private readonly SessionIdGeneratorInterface $idGenerator = new SessionIdGenerator(),
         private readonly SessionConfig $config = new SessionConfig(),
         private readonly ClockInterface $clock = new Clock(),

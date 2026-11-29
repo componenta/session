@@ -92,7 +92,7 @@ Serialization is abstracted by `SessionSerializerInterface`:
 - `PhpSerializer`
 - `JsonSerializer`
 
-Use JSON only for data that can be represented safely as JSON arrays/scalars.
+JsonSerializer is the default. It accepts JSON-compatible arrays and scalar values, rejects objects/resources, nonfinite numbers, invalid UTF-8, cycles and excessive nesting. It does not preserve PHP reference identity. Use an explicit PhpSerializer only for trusted legacy data, including binary strings or required PHP objects. PHP unserialize() is not safe for untrusted data even with allowed_classes=false (including enum loading). Never fall back to PHP deserialization of an unrecognized JSON payload. Migrate or invalidate old sessions before switching formats.
 
 ## Cookies And Middleware
 

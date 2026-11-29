@@ -8,7 +8,7 @@ use Componenta\Clock\FrozenClock;
 use Componenta\Session\Exception\SessionConflictException;
 use Componenta\Session\Exception\SessionException;
 use Componenta\Session\Middleware\SessionMiddleware;
-use Componenta\Session\Serializer\PhpSerializer;
+use Componenta\Session\Serializer\JsonSerializer;
 use Componenta\Session\Session;
 use Componenta\Session\SessionConfig;
 use Componenta\Session\SessionData;
@@ -50,7 +50,7 @@ final class SessionAuditRegressionTest extends TestCase
     {
         $storage = new ArraySessionStorage();
         $id = new SessionId('existing');
-        $storage->write($id, (new PhpSerializer())->serialize([
+        $storage->write($id, (new JsonSerializer())->serialize([
             '_meta' => [], '_data' => ['_attributes' => [], '_flash' => []],
         ]), 60);
         $this->expectException(SessionException::class);
