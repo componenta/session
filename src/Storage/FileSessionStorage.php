@@ -93,7 +93,9 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
                 || $expiresAt <= $this->clock->now()->getTimestamp()) {
                 return null;
             }
-            return $this->publish($path, $data, $expiresAt);
+            return $this->publish($path, $data, $expiresAt, fn (): bool =>
+                $this->canCommit($expiresAt, $expectedRevision === null ? null : $path)
+            );
         });
     }
 
@@ -119,7 +121,12 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
                 return null;
             }
             // The new ID is not exposed until the entire operation succeeds.
-            $revision = $this->publish($new, $data, $expiresAt);
+            $revision = $this->publish($new, $data, $expiresAt, fn (): bool =>
+                $this->canCommit($expiresAt, $expectedRevision === null ? null : $old)
+            );
+            if ($revision === null) {
+                return null;
+            }
             try {
                 $this->delete($old);
             } catch (\Throwable $failure) {
@@ -247,8 +254,15 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         return new SessionRecord($data, $revision);
     }
 
-    private function publish(string $path, #[\SensitiveParameter] string $data, int $expires): string
-    {
+    /** @param (\Closure(): bool)|null $canPublish
+     * @return ($canPublish is null ? string : string|null)
+     */
+    private function publish(
+        string $path,
+        #[\SensitiveParameter] string $data,
+        int $expires,
+        ?\Closure $canPublish = null,
+    ): ?string {
         $this->assertPayloadSize($data);
         $this->assertWritableDestination($path);
         $revision = RandomToken::generateHex(16);
@@ -264,6 +278,12 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
                 throw new StorageException('Failed to set session expiration.');
             }
             $this->assertWritableDestination($path);
+            // A potentially slow staging write must not renew a record
+            // that has expired while the stripe was exclusively held.
+            if ($canPublish !== null && !$canPublish()) {
+                $this->delete($temporary);
+                return null;
+            }
             // Payload, revision and expiry become visible together via rename.
             if (!@rename($temporary, $path)) {
                 throw new StorageException('Failed to publish session file.');
@@ -280,6 +300,13 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
             }
             throw $failure instanceof StorageException ? $failure : new StorageException('Failed to write session.', previous: $failure);
         }
+    }
+
+    private function canCommit(int $expiresAt, ?string $liveSource): bool
+    {
+        $source = $liveSource === null ? null : $this->stat($liveSource);
+        $now = $this->clock->now()->getTimestamp();
+        return $expiresAt > $now && ($liveSource === null || ($source !== null && $source['mtime'] > $now));
     }
 
     private function assertWritableDestination(string $path): void
