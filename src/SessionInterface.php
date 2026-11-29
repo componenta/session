@@ -7,7 +7,7 @@ namespace Componenta\Session;
 interface SessionInterface
 {
 
-    public SessionId $id { get; set; }
+    public SessionId $id { get; }
 
     public SessionData $data { get; }
 

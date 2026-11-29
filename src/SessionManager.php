@@ -9,152 +9,130 @@ use Componenta\Session\Exception\SessionConflictException;
 use Componenta\Session\Exception\SessionException;
 use Componenta\Session\Serializer\PhpSerializer;
 use Componenta\Session\Serializer\SessionSerializerInterface;
-use Componenta\Session\Storage\SessionStorageInterface;
 use Componenta\Session\Storage\VersionedSessionStorageInterface;
 use Psr\Clock\ClockInterface;
 
-final class SessionManager implements SessionLifecycleInterface
+final class SessionManager implements SessionManagerInterface
 {
     private const string METADATA_KEY = '_meta';
     private const string DATA_KEY = '_data';
 
-    /** @var \WeakMap<SessionInterface, array{id: SessionId, revision: ?string, destroyed: bool}> */
+    /** @var \WeakMap<Session, array{id: SessionId, revision: ?string, destroyed: bool}> */
     private \WeakMap $states;
+    /** @var \WeakMap<Session, true> */
+    private \WeakMap $busy;
 
     public function __construct(
-        private readonly SessionStorageInterface $storage,
+        private readonly VersionedSessionStorageInterface $storage,
         private readonly SessionSerializerInterface $serializer = new PhpSerializer(),
         private readonly SessionIdGeneratorInterface $idGenerator = new SessionIdGenerator(),
         private readonly SessionConfig $config = new SessionConfig(),
         private readonly ClockInterface $clock = new Clock(),
     ) {
         $this->states = new \WeakMap();
+        $this->busy = new \WeakMap();
     }
 
     public function start(?SessionId $id = null): SessionInterface
     {
-        $revision = null;
-        $raw = null;
-        if ($id !== null) {
-            if ($this->storage instanceof VersionedSessionStorageInterface) {
-                $record = $this->storage->readVersioned($id);
-                $raw = $record?->data;
-                $revision = $record?->revision;
-            } else {
-                $raw = $this->storage->read($id);
-            }
-        }
-
+        $record = $id === null ? null : $this->storage->readVersioned($id);
         $now = $this->clock->now();
-        if ($id === null || $raw === null) {
-            $session = new Session($this->idGenerator->generate(), metadata: new SessionMetadata($now, $now));
-        } else {
+        if ($record !== null) {
             try {
-                $data = $this->serializer->unserialize($raw);
-                $session = $this->hydrate($id, $data, $now);
-                $session->metadata->touch($now);
+                $session = $this->hydrate($id, $this->serializer->unserialize($record->data), $now);
             } catch (\Throwable $failure) {
                 throw SessionException::startFailed('Invalid session data', $failure);
             }
+            if ($this->remainingLifetime($session, $now) > 0) {
+                $session->metadata->touch($now);
+                $this->remember($session, $record->revision);
+                return $session;
+            }
+            // Do not unconditionally delete the old record here: it could
+            // have been replaced since the snapshot was taken.
         }
 
-        $this->remember($session, $revision);
+        $session = new Session($this->generateId($id), metadata: new SessionMetadata($now, $now));
+        $this->remember($session, null);
         return $session;
     }
 
     public function save(SessionInterface $session): void
     {
-        $state = $this->state($session);
-        if ($state['destroyed']) {
-            return;
-        }
+        $session = $this->managed($session);
+        $this->mutate($session, function () use ($session): void {
+            $state = $this->state($session);
+            if ($state['destroyed']) {
+                return;
+            }
 
-        $raw = $this->encode($session);
-        $revision = null;
-        if ($this->storage instanceof VersionedSessionStorageInterface) {
-            $revision = $this->storage->compareAndWrite($state['id'], $state['revision'], $raw, $this->config->ttl);
+            $raw = $this->encode($session);
+            $this->state($session);
+            $revision = $this->storage->compareAndWrite(
+                $state['id'], $state['revision'], $raw, $this->ttl($session),
+            );
             if ($revision === null) {
                 throw new SessionConflictException('Session changed, expired or was destroyed before save.');
             }
-        } else {
-            $this->storage->write($state['id'], $raw, $this->config->ttl);
-        }
 
-        $this->remember($session, $revision);
+            $this->remember($session, $revision);
+        });
     }
 
     public function destroy(SessionInterface $session): void
     {
-        $state = $this->state($session);
-        if ($state['destroyed']) {
-            return;
-        }
+        $session = $this->managed($session);
+        $this->mutate($session, function () use ($session): void {
+            $state = $this->state($session);
+            if ($state['destroyed']) {
+                return;
+            }
 
-        $this->destroyMany($state['id']);
-        $session->data->clear();
-        $this->remember($session, null, destroyed: true);
+            if ($state['revision'] !== null) {
+                $this->revoke($state['id'], $session);
+            } else {
+                // An unpublished ID is not owned by this manager in storage.
+                $session->data->clear();
+                $this->remember($session, null, destroyed: true);
+            }
+        });
     }
 
     public function destroyMany(SessionId ...$ids): void
     {
         foreach ($ids as $id) {
-            $this->storage->destroy($id);
-            foreach ($this->states as $session => $state) {
-                if ($state['id']->equals($id)) {
-                    $session->data->clear();
-                    $this->states[$session] = ['id' => $state['id'], 'revision' => null, 'destroyed' => true];
-                }
-            }
+            $this->revoke($id);
         }
     }
 
     public function regenerate(SessionInterface $session, bool $deleteOld = true): void
     {
-        $state = $this->state($session);
-        if ($state['destroyed']) {
-            throw new SessionConflictException('Cannot regenerate a destroyed session.');
-        }
+        $session = $this->managed($session);
+        $this->mutate($session, function () use ($session, $deleteOld): void {
+            $state = $this->state($session);
+            if ($state['destroyed']) {
+                throw new SessionConflictException('Cannot regenerate a destroyed session.');
+            }
 
-        $old = $state['id'];
-        $new = $this->idGenerator->generate();
-        if ($old->equals($new)) {
-            throw new SessionConflictException('Generated session ID is already in use.');
-        }
-
-        $raw = $this->encode($session);
-        $revision = null;
-        if ($this->storage instanceof VersionedSessionStorageInterface) {
-            $revision = $this->storage->rotate($old, $state['revision'], $new, $raw, $this->config->ttl, $deleteOld);
+            $old = $state['id'];
+            $new = $this->generateId($old);
+            $raw = $this->encode($session);
+            $this->state($session);
+            $revision = $this->storage->rotate(
+                $old, $state['revision'], $new, $raw, $this->ttl($session), $deleteOld,
+            );
             if ($revision === null) {
                 throw new SessionConflictException('Session changed or the generated ID is already in use.');
             }
-        } else {
-            // A nonversioned backend cannot make this check atomic.
-            if ($this->storage->exists($new)) {
-                throw new SessionConflictException('Generated session ID is already in use.');
-            }
-            $this->storage->write($new, $raw, $this->config->ttl);
-            if ($deleteOld) {
-                try {
-                    $this->storage->destroy($old);
-                } catch (\Throwable $failure) {
-                    try {
-                        $this->storage->destroy($new);
-                    } catch (\Throwable $cleanup) {
-                        throw SessionException::saveFailed('Rotation failed and cleanup of the unpublished session failed', $failure);
-                    }
-                    throw $failure;
-                }
-            }
-        }
 
-        $session->id = $new;
-        $this->remember($session, $revision);
+            $session->replaceId($new);
+            $this->remember($session, $revision);
+        });
     }
 
     public function isDestroyed(SessionInterface $session): bool
     {
-        return $this->states[$session]['destroyed'] ?? false;
+        return $this->state($this->managed($session))['destroyed'];
     }
 
     public function gc(): int
@@ -167,22 +145,94 @@ final class SessionManager implements SessionLifecycleInterface
         return $this->config;
     }
 
-    /** @return array{id: SessionId, revision: ?string, destroyed: bool} */
-    private function state(SessionInterface $session): array
+    private function managed(SessionInterface $session): Session
     {
-        $state = $this->states[$session] ?? ['id' => $session->id, 'revision' => null, 'destroyed' => false];
+        if (!$session instanceof Session || !isset($this->states[$session])) {
+            throw new SessionConflictException('Session does not belong to this manager.');
+        }
+        return $session;
+    }
+
+    /** @return array{id: SessionId, revision: ?string, destroyed: bool} */
+    private function state(Session $session): array
+    {
+        $state = $this->states[$session];
         if (!$state['id']->equals($session->id)) {
             throw new SessionConflictException('Managed session ID must be changed through regenerate().');
         }
         return $state;
     }
 
-    private function remember(SessionInterface $session, ?string $revision, bool $destroyed = false): void
+    private function remember(Session $session, ?string $revision, bool $destroyed = false): void
     {
         $this->states[$session] = ['id' => $session->id, 'revision' => $revision, 'destroyed' => $destroyed];
     }
 
-    private function encode(SessionInterface $session): string
+    private function mutate(Session $session, \Closure $operation): void
+    {
+        if (isset($this->busy[$session])) {
+            throw new SessionConflictException('A session lifecycle operation is already in progress.');
+        }
+        $this->busy[$session] = true;
+        try {
+            $operation();
+        } finally {
+            unset($this->busy[$session]);
+        }
+    }
+
+    private function revoke(SessionId $id, ?Session $owner = null): void
+    {
+        // Refuse a reentrant local revocation of an object in a save/rotation.
+        foreach ($this->states as $session => $state) {
+            if ($session !== $owner && $state['id']->equals($id) && isset($this->busy[$session])) {
+                throw new SessionConflictException('A session lifecycle operation is already in progress.');
+            }
+        }
+        $this->storage->destroy($id);
+        foreach ($this->states as $session => $state) {
+            if ($state['id']->equals($id)) {
+                $session->data->clear();
+                $this->states[$session] = ['id' => $state['id'], 'revision' => null, 'destroyed' => true];
+            }
+        }
+    }
+
+    private function generateId(?SessionId $excluded): SessionId
+    {
+        for ($attempt = 0; $attempt < 5; $attempt++) {
+            $id = $this->idGenerator->generate();
+            if (($excluded === null || !$excluded->equals($id)) && !$this->storage->exists($id)) {
+                return $id;
+            }
+        }
+        throw new SessionConflictException('Could not allocate an unused session ID.');
+    }
+
+    private function remainingLifetime(Session $session, \DateTimeImmutable $now): int
+    {
+        $created = $session->metadata->createdAt->getTimestamp();
+        $current = $now->getTimestamp();
+        $lifetime = $this->config->absoluteLifetime;
+        $deadline = $created > PHP_INT_MAX - $lifetime ? PHP_INT_MAX : $created + $lifetime;
+
+        if ($current >= $deadline) {
+            return 0;
+        }
+        // Clamp before the subtraction result is converted to an integer.
+        return (int) min($lifetime, $deadline - $current);
+    }
+
+    private function ttl(Session $session): int
+    {
+        $remaining = $this->remainingLifetime($session, $this->clock->now());
+        if ($remaining === 0) {
+            throw new SessionConflictException('Session reached its absolute lifetime.');
+        }
+        return min($this->config->ttl, $remaining);
+    }
+
+    private function encode(Session $session): string
     {
         try {
             return $this->serializer->serialize([
@@ -194,15 +244,17 @@ final class SessionManager implements SessionLifecycleInterface
         }
     }
 
-    /** @param array<string, mixed> $data */
     private function hydrate(SessionId $id, array $data, \DateTimeImmutable $now): Session
     {
-        $metadata = isset($data[self::METADATA_KEY]) && is_array($data[self::METADATA_KEY])
-            ? SessionMetadata::fromArray($data[self::METADATA_KEY], $now)
-            : new SessionMetadata($now, $now);
-        $sessionData = isset($data[self::DATA_KEY]) && is_array($data[self::DATA_KEY])
-            ? SessionData::fromArray($data[self::DATA_KEY])
-            : new SessionData();
-        return new Session($id, $sessionData, $metadata);
+        if (!is_array($data[self::METADATA_KEY] ?? null) || !is_array($data[self::DATA_KEY] ?? null)) {
+            throw new \UnexpectedValueException('Invalid session record structure.');
+        }
+        return new Session(
+            $id,
+            SessionData::fromArray($data[self::DATA_KEY]),
+            SessionMetadata::fromArray($data[self::METADATA_KEY], $now),
+        );
     }
+
+    private function __clone() {}
 }

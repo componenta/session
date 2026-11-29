@@ -50,5 +50,8 @@ interface SessionManagerInterface
      */
     public function gc(): int;
 
+    /** True if the managed session was destroyed and must not be reissued. */
+    public function isDestroyed(SessionInterface $session): bool;
+
     public function getConfig(): SessionConfig;
 }

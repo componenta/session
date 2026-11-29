@@ -8,7 +8,6 @@ use Componenta\Session\Cookie\SessionCookieManager;
 use Componenta\Session\Cookie\SessionCookieManagerInterface;
 use Componenta\Session\SessionCookieOptions;
 use Componenta\Session\SessionInterface;
-use Componenta\Session\SessionLifecycleInterface;
 use Componenta\Session\SessionManagerInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -34,8 +33,7 @@ final class SessionMiddleware implements MiddlewareInterface
 
         $response = $handler->handle($request);
 
-        if ($this->sessionManager instanceof SessionLifecycleInterface
-            && $this->sessionManager->isDestroyed($session)) {
+        if ($this->sessionManager->isDestroyed($session)) {
             $response = $this->cookieManager->clear($response, $this->cookieOptions);
         } else {
             $this->sessionManager->save($session);
@@ -44,7 +42,7 @@ final class SessionMiddleware implements MiddlewareInterface
 
         $this->maybeRunGc();
 
-        return $response;
+        return $response->withHeader('Cache-Control', 'no-store, private');
     }
 
     private function maybeRunGc(): void

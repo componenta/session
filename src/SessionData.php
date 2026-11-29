@@ -160,6 +160,9 @@ final class SessionData implements \Countable, \IteratorAggregate
     {
         $value = $this->has($key) ? $this->getInt($key) : 0;
         $value += $step;
+        if (!is_int($value)) {
+            throw new \OverflowException('Session integer increment overflow.');
+        }
         $this->set($key, $value);
 
         return $value;
@@ -167,7 +170,12 @@ final class SessionData implements \Countable, \IteratorAggregate
 
     public function decrement(string $key, int $step = 1): int
     {
-        return $this->increment($key, -$step);
+        $value = ($this->has($key) ? $this->getInt($key) : 0) - $step;
+        if (!is_int($value)) {
+            throw new \OverflowException('Session integer decrement overflow.');
+        }
+        $this->set($key, $value);
+        return $value;
     }
 
     // === Pull / Remember ===
@@ -339,11 +347,20 @@ final class SessionData implements \Countable, \IteratorAggregate
      */
     public static function fromArray(array $data): self
     {
-        return new self(
-            $data[self::ATTRIBUTES_KEY] ?? [],
-            $data[self::FLASH_KEY] ?? [],
-            [],
-        );
+        if (!is_array($data[self::ATTRIBUTES_KEY] ?? null) || !is_array($data[self::FLASH_KEY] ?? null)) {
+            throw new \InvalidArgumentException('Invalid stored session attributes or flashes.');
+        }
+        foreach ($data[self::FLASH_KEY] as $messages) {
+            if (!is_array($messages) || !array_is_list($messages)) {
+                throw new \InvalidArgumentException('Invalid stored flash message list.');
+            }
+            foreach ($messages as $message) {
+                if (!is_string($message)) {
+                    throw new \InvalidArgumentException('Invalid stored flash message.');
+                }
+            }
+        }
+        return new self($data[self::ATTRIBUTES_KEY], $data[self::FLASH_KEY]);
     }
 
     private function getTyped(string $key, mixed $default): mixed
