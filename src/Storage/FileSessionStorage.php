@@ -6,6 +6,7 @@ namespace Componenta\Session\Storage;
 
 use Componenta\Clock\Clock;
 use Componenta\Session\Exception\StorageException;
+use Componenta\Session\Exception\StorageLockTimeoutException;
 use Componenta\Session\SessionId;
 use Componenta\Stdlib\FileReader;
 use Componenta\Stdlib\FileWriter;
@@ -28,7 +29,11 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         private string $prefix = 'sess_',
         private ClockInterface $clock = new Clock(),
         private int $maxPayloadBytes = 1048576,
+        private int $lockWaitMilliseconds = 2000,
     ) {
+        if ($lockWaitMilliseconds < 0 || $lockWaitMilliseconds > 60000) {
+            throw new \InvalidArgumentException('Session lock wait must be between 0 and 60000 milliseconds.');
+        }
         if ($maxPayloadBytes < 1 || $maxPayloadBytes > PHP_INT_MAX - self::MAX_OVERHEAD) {
             throw new \InvalidArgumentException('Session payload limit is outside the supported range.');
         }
@@ -160,7 +165,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
                 // A live publisher owns this stripe exclusively. Once the
                 // lock is acquired, any remaining staging file is abandoned.
                 $path = $this->savePath . DIRECTORY_SEPARATOR . $name;
-                $this->lockedStripes([$matches[1]], LOCK_EX, fn () => $this->delete($path));
+                $this->lockedStripes([$matches[1]], LOCK_EX, fn () => $this->delete($path), skipBusy: true);
                 continue;
             }
             if (!str_starts_with($name, $this->prefix)) {
@@ -171,14 +176,20 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
                 continue;
             }
             $path = $this->savePath . DIRECTORY_SEPARATOR . $name;
-            $count += $this->locked([$path], LOCK_EX, function () use ($path): int {
+            // Fast rejection is advisory only: an expired candidate must
+            // be checked again under the same lock as writers.
+            $stat = $this->stat($path);
+            if ($stat === null || $stat['mtime'] > $this->clock->now()->getTimestamp()) {
+                continue;
+            }
+            $count += $this->lockedStripes([$this->stripe($path)], LOCK_EX, function () use ($path): int {
                 $stat = $this->stat($path);
                 if ($stat === null || $stat['mtime'] > $this->clock->now()->getTimestamp()) {
                     return 0;
                 }
                 $this->delete($path);
                 return 1;
-            });
+            }, skipBusy: true) ?? 0;
         }
         return $count;
     }
@@ -308,13 +319,17 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
      * @param list<string> $stripes
      * @param 1|2 $mode
      * @param \Closure(): T $operation
-     * @return T
+     * @return ($skipBusy is true ? T|null : T)
      */
-    private function lockedStripes(array $stripes, int $mode, \Closure $operation): mixed
+    private function lockedStripes(array $stripes, int $mode, \Closure $operation, bool $skipBusy = false): mixed
     {
         $stripes = array_unique($stripes);
         sort($stripes, SORT_STRING);
         $handles = [];
+        $started = hrtime(true);
+        if ($started === false) {
+            throw new StorageException('Monotonic clock is unavailable for session locking.');
+        }
         try {
             foreach ($stripes as $stripe) {
                 // Stable separate lock inodes survive atomic data-file replacement.
@@ -328,8 +343,11 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
                 $opened = fstat($handle);
                 $named = $this->stat($lock);
                 if ($opened === false || $named === null || $opened['dev'] !== $named['dev']
-                    || $opened['ino'] !== $named['ino'] || !flock($handle, $mode)) {
-                    throw new StorageException('Failed to acquire session lock.');
+                    || $opened['ino'] !== $named['ino']) {
+                    throw new StorageException('Failed to verify session lock.');
+                }
+                if (!$this->acquire($handle, $mode, $started, $skipBusy)) {
+                    return null;
                 }
                 $named = $this->stat($lock);
                 if ($named === null || $opened['dev'] !== $named['dev'] || $opened['ino'] !== $named['ino']) {
@@ -340,6 +358,40 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         } finally {
             foreach (array_reverse($handles) as $handle) {
                 fclose($handle);
+            }
+        }
+    }
+
+    /** @param resource $handle
+     * @param 1|2 $mode
+     */
+    private function acquire($handle, int $mode, int|float $started, bool $skipBusy): bool
+    {
+        $budget = $this->lockWaitMilliseconds * 1000000;
+        while (true) {
+            $wouldBlock = 0;
+            if (@flock($handle, $mode | LOCK_NB, $wouldBlock)) {
+                return true;
+            }
+            if ($wouldBlock !== 1) {
+                throw new StorageException('Failed to acquire session lock.');
+            }
+            if ($skipBusy) {
+                return false;
+            }
+            $now = hrtime(true);
+            if ($now === false) {
+                throw new StorageException('Monotonic clock is unavailable for session locking.');
+            }
+            $remaining = $budget - ($now - $started);
+            if ($remaining <= 0) {
+                throw new StorageLockTimeoutException('Timed out waiting for session storage lock.');
+            }
+            // Small bounded delay; no wall-clock adjustment can extend the wait.
+            usleep((int) max(1, min(1000, ceil($remaining / 1000))));
+            $now = hrtime(true);
+            if ($now === false || $now - $started >= $budget) {
+                throw new StorageLockTimeoutException('Timed out waiting for session storage lock.');
             }
         }
     }

@@ -51,7 +51,12 @@ A conflict is reported as
 SessionConflictException; do not blindly retry a handler with side effects.
 
 File storage holds stable striped locks only during storage operations and
-uses same-directory publication. Revision checks protect against lost writes
+uses same-directory publication. Lock acquisition has a monotonic wait budget
+(lockWaitMilliseconds, 2000 ms by default; 0 means one nonblocking attempt).
+Rotation shares one wait budget across both stripes. Timeout raises
+StorageLockTimeoutException; it is not an absent record or a revision conflict.
+GC skips busy stripes and checks expired candidates again under the lock;
+its returned count is the number actually deleted in this pass. Revision checks protect against lost writes
 and stale restoration, not against already executed application side effects.
 Rotation is synchronized, but not a power-loss-atomic two-file transaction.
 All processes must use the same format and a private local filesystem. On POSIX,
