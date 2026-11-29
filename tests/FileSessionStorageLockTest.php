@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Componenta\Session\Tests;
 
 use Componenta\Clock\FrozenClock;
+use Componenta\Clock\ManualMonotonicClock;
+use Componenta\Clock\ManualSleeper;
+use Componenta\Clock\SleeperInterface;
 use Componenta\Clock\MonotonicClockInterface;
 use Componenta\Session\Exception\StorageException;
 use Componenta\Session\Exception\StorageLockTimeoutException;
@@ -153,6 +156,71 @@ final class FileSessionStorageLockTest extends TestCase
             fclose($handle);
         }
         self::assertSame('committed', $writer->read($id));
+    }
+
+    public function testBusyLockConsumesTheSameDeterministicBudgetAcrossWaits(): void
+    {
+        $id = new SessionId('deterministic-budget');
+        $writer = new FileSessionStorage($this->directory);
+        $writer->write($id, 'committed', 60);
+
+        $clock = new ManualMonotonicClock(123);
+        $sleeper = new ManualSleeper($clock);
+        $storage = new FileSessionStorage(
+            $this->directory,
+            lockWaitMilliseconds: 3,
+            monotonicClock: $clock,
+            sleeper: $sleeper,
+        );
+
+        $handle = $this->hold($id);
+        try {
+            try {
+                $storage->read($id);
+                self::fail('Busy lock did not time out.');
+            } catch (StorageLockTimeoutException) {
+                self::assertSame(3_000_123, $clock->nowNanoseconds());
+            }
+        } finally {
+            fclose($handle);
+        }
+        self::assertSame('committed', $storage->read($id));
+        self::assertSame(3_000_123, $clock->nowNanoseconds());
+    }
+
+    public function testWaitFailureReleasesLockHandlesAndPreservesCause(): void
+    {
+        $id = new SessionId('failed-wait');
+        $writer = new FileSessionStorage($this->directory);
+        $writer->write($id, 'committed', 60);
+
+        $error = new \RuntimeException('Wait failed.');
+        $sleeper = new class($error) implements SleeperInterface {
+            public function __construct(private \RuntimeException $error) {}
+            public function sleepMicroseconds(int $microseconds): void
+            {
+                throw $this->error;
+            }
+        };
+        $storage = new FileSessionStorage(
+            $this->directory,
+            lockWaitMilliseconds: 1,
+            monotonicClock: new ManualMonotonicClock(),
+            sleeper: $sleeper,
+        );
+
+        $handle = $this->hold($id);
+        try {
+            try {
+                $storage->read($id);
+                self::fail('Expected wait failure.');
+            } catch (StorageException $failure) {
+                self::assertSame($error, $failure->getPrevious());
+            }
+        } finally {
+            fclose($handle);
+        }
+        self::assertSame('committed', $storage->read($id));
     }
 
     public function testMonotonicFailurePreservesStorageExceptionAndCause(): void

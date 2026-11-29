@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace Componenta\Session\Storage;
 
 use Componenta\Clock\Clock;
+use Componenta\Clock\Deadline;
 use Componenta\Clock\MonotonicClock;
 use Componenta\Clock\MonotonicClockInterface;
+use Componenta\Clock\NativeSleeper;
+use Componenta\Clock\SleeperInterface;
 use Componenta\Session\Exception\StorageException;
 use Componenta\Session\Exception\StorageLockTimeoutException;
 use Componenta\Session\SessionId;
@@ -34,6 +37,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         private int $maxPayloadBytes = 1048576,
         private int $lockWaitMilliseconds = 2000,
         private MonotonicClockInterface $monotonicClock = new MonotonicClock(),
+        private SleeperInterface $sleeper = new NativeSleeper(),
     ) {
         if ($lockWaitMilliseconds < 0 || $lockWaitMilliseconds > 60000) {
             throw new \InvalidArgumentException('Session lock wait must be between 0 and 60000 milliseconds.');
@@ -357,7 +361,11 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         $stripes = array_unique($stripes);
         sort($stripes, SORT_STRING);
         $handles = [];
-        $started = $this->monotonicNow();
+        try {
+            $deadline = Deadline::after($this->lockWaitMilliseconds * 1_000_000, $this->monotonicClock);
+        } catch (\RuntimeException $failure) {
+            throw new StorageException('Monotonic clock is unavailable for session locking.', 0, $failure);
+        }
         try {
             foreach ($stripes as $stripe) {
                 // Stable separate lock inodes survive atomic data-file replacement.
@@ -374,7 +382,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
                     || $opened['ino'] !== $named['ino']) {
                     throw new StorageException('Failed to verify session lock.');
                 }
-                if (!$this->acquire($handle, $mode, $started, $skipBusy)) {
+                if (!$this->acquire($handle, $mode, $deadline, $skipBusy)) {
                     return null;
                 }
                 $named = $this->stat($lock);
@@ -393,9 +401,8 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
     /** @param resource $handle
      * @param 1|2 $mode
      */
-    private function acquire($handle, int $mode, int|float $started, bool $skipBusy): bool
+    private function acquire($handle, int $mode, Deadline $deadline, bool $skipBusy): bool
     {
-        $budget = $this->lockWaitMilliseconds * 1000000;
         while (true) {
             $wouldBlock = 0;
             if (@flock($handle, $mode | LOCK_NB, $wouldBlock)) {
@@ -407,23 +414,26 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
             if ($skipBusy) {
                 return false;
             }
-            $now = $this->monotonicNow();
-            $remaining = $budget - ($now - $started);
+            $remaining = $this->remainingLockTime($deadline);
             if ($remaining <= 0) {
                 throw new StorageLockTimeoutException('Timed out waiting for session storage lock.');
             }
             // Small bounded delay; no wall-clock adjustment can extend the wait.
-            usleep((int) max(1, min(1000, ceil($remaining / 1000))));
-            if ($this->monotonicNow() - $started >= $budget) {
+            try {
+                $this->sleeper->sleepMicroseconds((int) max(1, min(1000, ceil($remaining / 1000))));
+            } catch (\RuntimeException $failure) {
+                throw new StorageException('Failed to wait for session storage lock.', 0, $failure);
+            }
+            if ($this->remainingLockTime($deadline) <= 0) {
                 throw new StorageLockTimeoutException('Timed out waiting for session storage lock.');
             }
         }
     }
 
-    private function monotonicNow(): int|float
+    private function remainingLockTime(Deadline $deadline): int|float
     {
         try {
-            return $this->monotonicClock->nowNanoseconds();
+            return $deadline->remainingNanoseconds();
         } catch (\RuntimeException $failure) {
             throw new StorageException('Monotonic clock is unavailable for session locking.', 0, $failure);
         }
