@@ -1,0 +1,4 @@
+/vendor/
+/.phpunit.cache/
+/.audit-dependencies/
+/composer.lock

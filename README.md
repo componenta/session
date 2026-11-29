@@ -1,8 +1,8 @@
 # Componenta Session
 
-Framework-agnostic session management for PHP 8.4+: session ids, session data, metadata, storage, serialization, cookies, manager lifecycle, and PSR-15 middleware.
-
-Use this package when the application needs explicit session control instead of relying directly on PHP's global `$_SESSION` state.
+Explicit server-side session lifecycle for PHP 8.4+. No global session state.
+The manager requires a versioned store; ordinary read/write backends cannot
+silently opt out of concurrency protection.
 
 ## Installation
 
@@ -10,108 +10,131 @@ Use this package when the application needs explicit session control instead of 
 composer require componenta/session
 ```
 
-## Requirements
+## Public API
 
-- PHP 8.4+
-- PSR-7 / PSR-15 for middleware integration
-
-## Related Packages
-
-| Package | Why it matters here |
+| Type | Responsibility |
 |---|---|
-| `componenta/auth` | Uses session ids for session authentication. |
-| `psr/http-message` / `psr/http-server-middleware` | Session middleware reads cookies from PSR-7 requests and writes cookies to PSR-7 responses. |
-| `componenta/pipeline` | Runs `SessionMiddleware` in the HTTP middleware chain. |
+| SessionManagerInterface | Start, save, regenerate, revoke and inspect managed sessions. |
+| SessionInterface | Read-only ID and mutable request-scoped data. |
+| SessionConfig | Idle lifetime, absolute lifetime and GC policy. |
+| VersionedSessionStorageInterface | Compare-and-write and rotation with revision validation. |
+| FileSessionStorage | Local private files, bounded reads and cooperative locking. |
+| ArraySessionStorage | In-memory storage for tests and single-process use. |
+| SessionSerializerInterface | Payload representation; JSON by default. |
+| SessionCookieManagerInterface | Incoming and outgoing cookie handling. |
+| SessionMiddleware | PSR-15 integration and cache policy. |
 
-## Session Data
+## Lifecycle and storage
 
-`SessionData` stores attributes and flash messages.
+- start(?SessionId): SessionInterface resumes only a live record with valid
+  metadata, or allocates a new cryptographically random ID without adopting
+  an unknown client ID. The new ID is not persisted until save or regenerate.
+- save(SessionInterface): void checks the revision; a stale, expired or
+  revoked record cannot be silently overwritten. A destroyed managed session
+  is not saved.
+- regenerate(SessionInterface): void publishes a new ID and invalidates the
+  old ID; it preserves the original absolute lifetime. Use at privilege
+  transitions, before granting elevated authority.
+- destroy(SessionInterface): void revokes the managed persisted ID and clears
+  local data. destroyMany(SessionId ...): void explicitly revokes named IDs.
+- isDestroyed(SessionInterface): bool reports local lifecycle state.
+- gc(): int removes expired records; file and array backends use the
+  stored absolute expiry, not a second age calculation.
 
-```php
-use Componenta\Session\SessionData;
+Configure idle lifetime (ttl, 3600 seconds by default), absoluteLifetime
+(86400 seconds by default), gcMaxLifetime and gcProbability for the application's
+risk model. Both idle and absolute limits are enforced when resuming a session.
+Use a shared PSR-20 clock for deterministic expiry. A conflict is reported as
+SessionConflictException; do not blindly retry a handler with side effects.
 
-$data = new SessionData(['user_id' => 42]);
+File storage holds stable striped locks only during storage operations and
+uses same-directory publication. Revision checks protect against lost writes
+and stale restoration, not against already executed application side effects.
+Rotation is synchronized, but not a power-loss-atomic two-file transaction.
+All processes must use the same format and a private local filesystem; do not
+remove lock files while workers are active. Both built-in backends default to
+a 1 MiB payload limit (maxPayloadBytes).
 
-$data->getInt('user_id');     // 42
-$data->set('theme', 'dark');
-$data->pull('theme');         // "dark" and removes it
-$data->only('user_id');
-$data->except('csrf_token');
+File names use SHA-256 of the ID rather than the raw bearer credential.
+This limits disclosure from directory listings; it does not encrypt the
+payload or protect against an attacker who can alter the private store.
+Use trusted storage and appropriate filesystem access controls.
+
+NativeSessionHandler is a standalone bridge for handlers supporting direct
+open/read/write/close operations; each call closes the handler. It is not a
+SessionStorageInterface implementation and provides neither per-record TTL
+nor revision guarantees. Its write method takes ID and data only. Use a
+versioned adapter or PHP's native session module when those facilities are
+needed.
+
+## Data and serialization
+
+SessionData provides typed access, mutation, integer counters and flash
+messages. getFlashes/getAllFlashes consume returned messages including newly
+added ones; peek methods do not consume. reflash carries unconsumed current
+messages forward before newly added messages.
+
+JsonSerializer accepts arrays and JSON-compatible scalar values. It rejects
+objects, resources, invalid UTF-8, nonfinite floats, recursive or overly
+deep data. References are not preserved. PhpSerializer is an explicit
+trusted-data compatibility option; object classes are disabled by default,
+but PHP unserialize() remains unsafe for untrusted input, even with an
+allowlist. Do not automatically fall back from JSON to PHP serialization.
+
+## HTTP integration
+
+The default cookie is __Host-id, Secure, HttpOnly, Path=/, host-only,
+SameSite=Lax. The incoming raw Cookie fields are authoritative; malformed
+or duplicate credentials are rejected, with a 512-byte default decoded ID
+limit. Configure a unique explicit name for custom scope. Same-name
+conflicting outgoing scopes are rejected. An unchanged ID is not reissued;
+persistent cookie lifetime is counted from issuance, not sliding.
+The middleware marks responses no-store, private. It stages a new cookie
+before an ordinary save, and runs optional GC before calling the handler.
+The application owns HTTPS/HSTS, CSRF protection, privilege transitions,
+rate limits and handling of out-of-order responses. No-store is not a
+replacement for TLS. Do not route publicly cacheable endpoints through
+stateful middleware.
+
+## Upgrade from 1.x / earlier audit revisions
+
+- Switch all workers together. Old writers cannot read the new versioned format.
+- New file names are always sess_~ followed by SHA-256 of the ID. Old raw-ID
+  filenames are not looked up or collected. Invalidate/reissue sessions and
+  securely remove old files offline, or explicitly migrate them while stopped.
+- The default serializer changed to JSON. Existing PHP payloads must be
+  migrated offline or invalidated; explicitly configure PhpSerializer only
+  when the backing store is trusted and PHP data types are required.
+- Cookie name changed from Componenta_SESSID to __Host-id. Use an explicit
+  legacy name if migration requires it. Persistent cookies are no longer
+  refreshed on every request.
+- Native/nonversioned backends no longer satisfy the manager. Implement the
+  versioned contract; do not simulate atomicity with separate read/write calls.
+- regenerate() no longer accepts deleteOld; old credentials are always
+  invalidated. isDestroyed() is now part of SessionManagerInterface.
+- The ID property is read-only to consumers; do not move session objects
+  between managers. Generator sizes are 16–256 raw bytes (32 default).
+- SessionMetadata::createdAt is immutable; corrupt metadata is rejected.
+- Tune absolute and idle lifetime for the application's authentication policy.
+
+## Verification
+
+```bash
+composer test
+composer test-coverage
+composer analyse
 ```
 
-Typed getters throw `AttributeNotFoundException` when a required key is missing and `AttributeTypeMismatchException` when a value has the wrong type.
+For unpublished Componenta dependencies, the manual CI source-integration
+workflow installs pinned source checkouts with explicit synthetic versions.
+This verifies integration, not availability of stable releases on Packagist.
+Run release installation separately after dependencies are tagged.
 
-Flash messages are meant for the next request:
+## Standards
 
-```php
-$data->flash('success', 'Saved');
-$data->peekFlashes('success'); // keeps messages
-$data->getFlashes('success');  // reads and removes messages
-```
-
-## Session Identity
-
-```php
-use Componenta\Session\SessionId;
-
-$id = new SessionId('abc123');
-(string) $id; // abc123
-```
-
-Empty ids are rejected. `SessionIdGenerator` creates new ids for fresh and regenerated sessions using `componenta/random-token`. Its length argument is the raw random byte count (32 by default); the resulting ID is lowercase hexadecimal.
-
-## Lifecycle Manager
-
-`SessionManager` coordinates storage and serialization.
-
-```php
-use Componenta\Session\SessionManager;
-
-$manager = new SessionManager($storage);
-
-$session = $manager->start($id);
-$session->data->set('user_id', 42);
-
-$manager->save($session);
-$manager->regenerate($session, deleteOld: true);
-$manager->destroy($session);
-```
-
-`start(null)` creates a new session. `start($id)` reads existing storage and hydrates metadata/data. Broken serialized payloads surface as `SessionException`.
-
-## Storage And Serialization
-
-Storage is abstracted by `SessionStorageInterface`:
-
-- `ArraySessionStorage`: in-memory storage for simple runtime/test use.
-- `FileSessionStorage`: file-backed storage.
-- `NativeSessionHandler`: bridge to native PHP session handling.
-
-Serialization is abstracted by `SessionSerializerInterface`:
-
-- `PhpSerializer`
-- `JsonSerializer`
-
-JsonSerializer is the default. It accepts JSON-compatible arrays and scalar values, rejects objects/resources, nonfinite numbers, invalid UTF-8, cycles and excessive nesting. It does not preserve PHP reference identity. Use an explicit PhpSerializer only for trusted legacy data, including binary strings or required PHP objects. PHP unserialize() is not safe for untrusted data even with allowed_classes=false (including enum loading). Never fall back to PHP deserialization of an unrecognized JSON payload. Migrate or invalidate old sessions before switching formats.
-
-## Cookies And Middleware
-
-`SessionCookieManager` reads and writes session cookies using `SessionCookieOptions` and `SameSite`.
-
-`SessionMiddleware` integrates the manager with a PSR-15 pipeline: it reads the request cookie, starts the session, attaches session state, delegates to the next handler, then persists the session and emits the cookie.
-
-## Configuration
-
-`SessionConfig` controls TTL and garbage-collection settings. Storage implementations may use these values differently, but the manager always passes TTL on save and `gcMaxLifetime` on cleanup.
-
-## Cookie and storage migration
-
-Incoming Cookie fields take precedence over parsed parameters; duplicate names and malformed fields are rejected. The session-cookie manager defaults to aggregate wire limits of 16 KiB, 256 pairs and 32 fields, and 512 decoded bytes per identifier (configurable). Values are percent-decoded once, never decoded again from a parsed map. For a transition from the old form-encoded custom IDs, explicitly use `new SessionCookieManager(legacyFormEncodedValues: true)`; new writes always use percent encoding. Standard lowercase hex IDs are unaffected.
-
-Unknown or expired session IDs no longer create sessions with a client-supplied identifier. File storage keeps existing safe lower-case IDs (up to 128 bytes); other opaque IDs use a disjoint bounded SHA-256 key. Legacy files for nonstandard IDs must be migrated securely or sessions reissued. The storage directory must be private to the application. File and array reads reject expired entries without relying on garbage collection; the native-handler adapter delegates expiry policy to its backend.
-
-## Concurrent requests and migration
-
-File and array storage implement VersionedSessionStorageInterface. SessionManager uses an opaque revision captured by start(), and checks it on save() and regenerate(). A concurrent write, deletion or expiry rejects a stale operation with SessionConflictException instead of overwriting or resurrecting data. A newly generated ID is created only if absent. Do not transfer managed session objects between managers or assign their ID directly; use regenerate(). Regeneration persists the new record before invalidating the old ID; the in-memory ID changes only after storage succeeds. Explicit destruction is idempotent, and SessionMiddleware expires the cookie rather than saving a destroyed session. Custom managers may implement SessionLifecycleInterface to participate in this behavior.
-
-File storage uses bounded, stable striped lock files, ordered locking for rotation, and same-directory atomic rename of a complete versioned payload with its expiration timestamp. Locks are not held across HTTP requests. Do not remove the lock files while workers are active. Use a private local directory, cooperating processes with the same storage format and non-overlapping prefixes; this is not a distributed lock or protection against hostile directory modifications. Rotation is synchronized but not a power-loss-atomic transaction spanning two files; a crash before the old record is removed may leave an unexposed new record until its TTL. Legacy files are readable and migrate on first write. New files have a reserved NUL-prefixed format marker followed by a revision and payload; do not mix old and new writers during rollout. Custom raw payloads beginning with that marker require explicit migration. The old implementation cannot read the new format. For file and array storage, absolute per-record expiry is authoritative; gcMaxLifetime is validated but only passed as an age limit to backends such as NativeSessionHandler that use it. Native and custom nonversioned storage do not provide revision conflict guarantees. Inject the same PSR-20 clock in the manager and storage for deterministic lifecycle and expiry.
+- OWASP Session Management Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html
+- PHP session security: https://www.php.net/manual/en/features.session.security.management.php
+- PHP unserialize warning: https://www.php.net/manual/en/function.unserialize.php
+- RFC 6265: https://www.rfc-editor.org/rfc/rfc6265.html
+- RFC 9111 section 7.3: https://www.rfc-editor.org/rfc/rfc9111.html#section-7.3
+- PSR-7, PSR-15 and PSR-20: https://www.php-fig.org/psr/

@@ -1,0 +1,32 @@
+name: Session quality
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  source-integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        php: ['8.4', '8.5']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, session
+          coverage: xdebug
+          tools: composer:v2
+      - run: composer validate --strict
+      - shell: bash
+        run: bash tools/install-audit-dependencies.sh
+      - run: composer test
+      - if: runner.os == 'Linux'
+        run: composer test-coverage
+      - if: runner.os == 'Linux'
+        run: composer analyse
