@@ -10,6 +10,8 @@ use InvalidArgumentException;
 
 readonly class SessionCookieOptions
 {
+    private CookieDefinition $definition;
+
     /**
      * @param non-empty-string $name Cookie name
      * @param int<0, max>|null $lifetime Null = session cookie; zero = immediate expiry.
@@ -27,12 +29,7 @@ readonly class SessionCookieOptions
             throw new InvalidArgumentException('Session cookie lifetime must be non-negative.');
         }
 
-        $this->toCookieDefinition();
-    }
-
-    final public function toCookieDefinition(): CookieDefinition
-    {
-        return new CookieDefinition(
+        $this->definition = new CookieDefinition(
             name: $this->name,
             path: $this->path === '' ? null : $this->path,
             domain: $this->domain === '' ? null : $this->domain,
@@ -40,5 +37,10 @@ readonly class SessionCookieOptions
             httpOnly: $this->httpOnly,
             sameSite: CookieSameSite::from($this->sameSite->value),
         );
+    }
+
+    final public function toCookieDefinition(): CookieDefinition
+    {
+        return $this->definition;
     }
 }

@@ -16,6 +16,13 @@ use PHPUnit\Framework\TestCase;
 
 final class SessionCookieManagerTest extends TestCase
 {
+    public function testDefinitionIsValidatedOnceAndReused(): void
+    {
+        $options = new SessionCookieOptions(domain: '.EXAMPLE.COM');
+        self::assertSame($options->toCookieDefinition(), $options->toCookieDefinition());
+        self::assertSame('example.com', $options->toCookieDefinition()->domain);
+    }
+
     public function testWritesDomainAndReplacesOnlyIdenticalScope(): void
     {
         $manager = new SessionCookieManager();
