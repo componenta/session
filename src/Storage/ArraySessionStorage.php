@@ -4,78 +4,111 @@ declare(strict_types=1);
 
 namespace Componenta\Session\Storage;
 
+use Componenta\Clock\Clock;
 use Componenta\Session\SessionId;
+use Componenta\Stdlib\RandomToken;
+use Psr\Clock\ClockInterface;
 
-final class ArraySessionStorage implements SessionStorageInterface
+final class ArraySessionStorage implements VersionedSessionStorageInterface
 {
     /** @var array<string, array{data: string, expires: int}> */
     private array $sessions = [];
 
+    /** @var array<string, string> */
+    private array $revisions = [];
+
+    public function __construct(private readonly ClockInterface $clock = new Clock()) {}
+
     public function read(SessionId $id): ?string
     {
-        if (!isset($this->sessions[$id->value])) {
-            return null;
-        }
-
-        $session = $this->sessions[$id->value];
-
-        if ($session['expires'] <= time()) {
-            unset($this->sessions[$id->value]);
-            return null;
-        }
-
-        return $session['data'];
+        return $this->readVersioned($id)?->data;
     }
 
-    public function write(SessionId $id, string $data, int $ttl): void
+    public function readVersioned(SessionId $id): ?SessionRecord
     {
-        $now = time();
-        if ($ttl < 1 || $ttl > PHP_INT_MAX - $now) {
-            throw new \InvalidArgumentException('Session TTL is outside the supported range.');
+        $session = $this->sessions[$id->value] ?? null;
+        if ($session === null) {
+            return null;
         }
-        $this->sessions[$id->value] = [
-            'data' => $data,
-            'expires' => $now + $ttl,
-        ];
+        if ($session['expires'] <= $this->clock->now()->getTimestamp()) {
+            $this->destroy($id);
+            return null;
+        }
+
+        return new SessionRecord($session['data'], $this->revisions[$id->value]);
+    }
+
+    public function write(SessionId $id, #[\SensitiveParameter] string $data, int $ttl): void
+    {
+        $this->store($id, $data, $ttl);
+    }
+
+    public function compareAndWrite(
+        SessionId $id,
+        ?string $expectedRevision,
+        #[\SensitiveParameter] string $data,
+        int $ttl,
+    ): ?string {
+        $expires = $this->expiry($ttl);
+        if ($this->readVersioned($id)?->revision !== $expectedRevision) {
+            return null;
+        }
+
+        return $this->publish($id, $data, $expires);
+    }
+
+    public function rotate(
+        SessionId $oldId,
+        ?string $expectedRevision,
+        SessionId $newId,
+        #[\SensitiveParameter] string $data,
+        int $ttl,
+        bool $deleteOld = true,
+    ): ?string {
+        if ($oldId->equals($newId)) {
+            throw new \InvalidArgumentException('Session rotation requires distinct IDs.');
+        }
+        $expires = $this->expiry($ttl);
+        if ($this->readVersioned($oldId)?->revision !== $expectedRevision
+            || $this->readVersioned($newId) !== null) {
+            return null;
+        }
+
+        $revision = $this->publish($newId, $data, $expires);
+        if ($deleteOld) {
+            $this->destroy($oldId);
+        }
+        return $revision;
     }
 
     public function destroy(SessionId $id): void
     {
-        unset($this->sessions[$id->value]);
+        unset($this->sessions[$id->value], $this->revisions[$id->value]);
     }
 
     public function exists(SessionId $id): bool
     {
-        if (!isset($this->sessions[$id->value])) {
-            return false;
-        }
-
-        if ($this->sessions[$id->value]['expires'] <= time()) {
-            unset($this->sessions[$id->value]);
-            return false;
-        }
-
-        return true;
+        return $this->readVersioned($id) !== null;
     }
 
     public function gc(int $maxLifetime): int
     {
+        if ($maxLifetime < 1) {
+            throw new \InvalidArgumentException('GC lifetime must be positive.');
+        }
+        // Explicit per-record TTL is authoritative for this backend.
         $count = 0;
-        $now = time();
-
+        $now = $this->clock->now()->getTimestamp();
         foreach ($this->sessions as $key => $session) {
             if ($session['expires'] <= $now) {
-                unset($this->sessions[$key]);
+                unset($this->sessions[$key], $this->revisions[$key]);
                 $count++;
             }
         }
-
         return $count;
     }
 
-    /**
-     * @return array<string, array{data: string, expires: int}>
-     */
+    /** @return array<string, array{data: string, expires: int}> */
     public function all(): array
     {
         return $this->sessions;
@@ -84,5 +117,28 @@ final class ArraySessionStorage implements SessionStorageInterface
     public function clear(): void
     {
         $this->sessions = [];
+        $this->revisions = [];
+    }
+
+    private function store(SessionId $id, #[\SensitiveParameter] string $data, int $ttl): void
+    {
+        $this->publish($id, $data, $this->expiry($ttl));
+    }
+
+    private function publish(SessionId $id, #[\SensitiveParameter] string $data, int $expires): string
+    {
+        $revision = RandomToken::generateHex(16);
+        $this->sessions[$id->value] = ['data' => $data, 'expires' => $expires];
+        $this->revisions[$id->value] = $revision;
+        return $revision;
+    }
+
+    private function expiry(int $ttl): int
+    {
+        $now = $this->clock->now()->getTimestamp();
+        if ($ttl < 1 || $now > PHP_INT_MAX - $ttl) {
+            throw new \InvalidArgumentException('Session TTL is outside the supported range.');
+        }
+        return $now + $ttl;
     }
 }

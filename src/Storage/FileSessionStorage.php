@@ -4,120 +4,319 @@ declare(strict_types=1);
 
 namespace Componenta\Session\Storage;
 
+use Componenta\Clock\Clock;
 use Componenta\Session\Exception\StorageException;
 use Componenta\Session\SessionId;
+use Componenta\Stdlib\FileReader;
+use Componenta\Stdlib\FileWriter;
+use Componenta\Stdlib\RandomToken;
+use Psr\Clock\ClockInterface;
 
-final readonly class FileSessionStorage implements SessionStorageInterface
+/**
+ * Local regular files in an application-private directory.
+ * All cooperating processes must use the same locking and storage format.
+ */
+final readonly class FileSessionStorage implements VersionedSessionStorageInterface
 {
+    private const string MAGIC = "\0Componenta.Session.1\0";
+    private const int REVISION_BYTES = 32;
+    private string $savePath;
+
     public function __construct(
-        private string $savePath,
+        string $savePath,
         private string $prefix = 'sess_',
+        private ClockInterface $clock = new Clock(),
     ) {
         if (preg_match('/\A[A-Za-z0-9_-]{1,64}\z/D', $prefix) !== 1) {
             throw new \InvalidArgumentException('Invalid session file prefix.');
         }
-        if (!is_dir($this->savePath)) {
-            if (!mkdir($this->savePath, 0700, true) && !is_dir($this->savePath)) {
-                throw new StorageException("Failed to create session save path: {$this->savePath}");
-            }
+        if ($savePath === '' || str_contains($savePath, "\0") || str_contains($savePath, '://')) {
+            throw new \InvalidArgumentException('Expected a local session directory.');
         }
+        if (!is_dir($savePath) && !@mkdir($savePath, 0700, true) && !is_dir($savePath)) {
+            throw new StorageException('Failed to create session directory.');
+        }
+        $resolved = realpath($savePath);
+        if ($resolved === false || !is_dir($resolved)) {
+            throw new StorageException('Failed to resolve session directory.');
+        }
+        $this->savePath = $resolved;
     }
 
     public function read(SessionId $id): ?string
     {
-        $path = $this->getPath($id);
-
-        if (!$this->isLive($path)) {
-            return null;
-        }
-
-        $data = file_get_contents($path);
-
-        if ($data === false) {
-            throw StorageException::readFailed($id);
-        }
-
-        return $data;
+        return $this->readVersioned($id)?->data;
     }
 
-    public function write(SessionId $id, string $data, int $ttl): void
+    public function readVersioned(SessionId $id): ?SessionRecord
     {
         $path = $this->getPath($id);
+        return $this->locked([$path], LOCK_SH, fn (): ?SessionRecord => $this->readRecord($path));
+    }
 
-        $now = time();
-        if ($ttl < 1 || $ttl > PHP_INT_MAX - $now) {
-            throw new \InvalidArgumentException('Session TTL is outside the supported range.');
+    public function write(SessionId $id, #[\SensitiveParameter] string $data, int $ttl): void
+    {
+        $path = $this->getPath($id);
+        $this->locked([$path], LOCK_EX, fn (): string => $this->publish($path, $data, $this->expiry($ttl)));
+    }
+
+    public function compareAndWrite(
+        SessionId $id,
+        ?string $expectedRevision,
+        #[\SensitiveParameter] string $data,
+        int $ttl,
+    ): ?string {
+        $path = $this->getPath($id);
+        return $this->locked([$path], LOCK_EX, function () use ($path, $expectedRevision, $data, $ttl): ?string {
+            $expires = $this->expiry($ttl);
+            if ($this->readRecord($path)?->revision !== $expectedRevision) {
+                return null;
+            }
+            return $this->publish($path, $data, $expires);
+        });
+    }
+
+    public function rotate(
+        SessionId $oldId,
+        ?string $expectedRevision,
+        SessionId $newId,
+        #[\SensitiveParameter] string $data,
+        int $ttl,
+        bool $deleteOld = true,
+    ): ?string {
+        if ($oldId->equals($newId)) {
+            throw new \InvalidArgumentException('Session rotation requires distinct IDs.');
         }
-        if (is_link($path) || (file_exists($path) && !is_file($path))
-            || file_put_contents($path, $data, LOCK_EX) === false) {
-            throw StorageException::writeFailed($id);
+        $old = $this->getPath($oldId);
+        $new = $this->getPath($newId);
+        if ($old === $new) {
+            throw new StorageException('Session storage key collision.');
         }
 
-        if (!touch($path, $now + $ttl)) {
-            throw StorageException::writeFailed($id);
-        }
-        clearstatcache(true, $path);
+        return $this->locked([$old, $new], LOCK_EX, function () use ($old, $new, $expectedRevision, $data, $ttl, $deleteOld): ?string {
+            $expires = $this->expiry($ttl);
+            if ($this->readRecord($old)?->revision !== $expectedRevision || $this->readRecord($new) !== null) {
+                return null;
+            }
+            // The new ID is not exposed until the entire operation succeeds.
+            $revision = $this->publish($new, $data, $expires);
+            if ($deleteOld) {
+                try {
+                    $this->delete($old);
+                } catch (\Throwable $failure) {
+                    try {
+                        $this->delete($new);
+                    } catch (\Throwable $cleanup) {
+                        throw new StorageException('Session rotation failed and the unpublished record could not be removed.', previous: $failure);
+                    }
+                    throw $failure;
+                }
+            }
+            return $revision;
+        });
     }
 
     public function destroy(SessionId $id): void
     {
         $path = $this->getPath($id);
-
-        if (is_link($path) || (file_exists($path) && (!is_file($path) || !unlink($path)))) {
-            throw StorageException::destroyFailed($id);
-        }
+        $this->locked([$path], LOCK_EX, fn () => $this->delete($path));
     }
 
     public function exists(SessionId $id): bool
     {
         $path = $this->getPath($id);
-
-        return $this->isLive($path);
+        return $this->locked([$path], LOCK_SH, fn (): bool => $this->liveStat($path) !== null);
     }
 
     public function gc(int $maxLifetime): int
     {
+        if ($maxLifetime < 1) {
+            throw new \InvalidArgumentException('GC lifetime must be positive.');
+        }
+        // This backend stores absolute expiry in mtime; maxLifetime is a
+        // native-handler fallback, not a second TTL for already dated records.
+        $entries = @scandir($this->savePath, SCANDIR_SORT_NONE);
+        if ($entries === false) {
+            throw StorageException::gcFailed();
+        }
         $count = 0;
-        $now = time();
-        $pattern = $this->savePath . DIRECTORY_SEPARATOR . $this->prefix . '*';
-
-        foreach (glob($pattern) ?: [] as $file) {
-            if (is_link($file) || !is_file($file)) {
+        foreach ($entries as $name) {
+            if (!str_starts_with($name, $this->prefix)) {
                 continue;
             }
-
-            $mtime = filemtime($file);
-
-            if ($mtime !== false && $mtime <= $now) {
-                if (unlink($file)) {
-                    $count++;
-                }
+            $key = substr($name, strlen($this->prefix));
+            if (preg_match('/\A(?:[a-z0-9_-]{1,128}|~[a-f0-9]{64})\z/D', $key) !== 1) {
+                continue;
             }
+            $path = $this->savePath . DIRECTORY_SEPARATOR . $name;
+            $count += $this->locked([$path], LOCK_EX, function () use ($path): int {
+                $stat = $this->stat($path);
+                if ($stat === null || $stat['mtime'] > $this->clock->now()->getTimestamp()) {
+                    return 0;
+                }
+                $this->delete($path);
+                return 1;
+            });
         }
-
         return $count;
     }
 
-    private function isLive(string $path): bool
+    /** @return array<string, int>|null */
+    private function stat(string $path): ?array
     {
         clearstatcache(true, $path);
-        if (is_link($path) || !is_file($path)) {
-            return false;
+        $stat = @lstat($path);
+        if ($stat === false) {
+            return null;
+        }
+        if (($stat['mode'] & 0170000) !== 0100000 || $stat['nlink'] !== 1) {
+            return null;
+        }
+        return $stat;
+    }
+
+    private function liveStat(string $path): ?array
+    {
+        $stat = $this->stat($path);
+        return $stat !== null && $stat['mtime'] > $this->clock->now()->getTimestamp() ? $stat : null;
+    }
+
+    private function readRecord(string $path): ?SessionRecord
+    {
+        $stat = $this->liveStat($path);
+        if ($stat === null) {
+            return null;
         }
 
-        $mtime = filemtime($path);
+        try {
+            $raw = FileReader::read($path);
+        } catch (\Throwable $failure) {
+            throw new StorageException('Failed to read session data.', previous: $failure);
+        }
 
-        return $mtime !== false && $mtime > time();
+        if (!str_starts_with($raw, self::MAGIC)) {
+            // Legacy files store the raw payload and an absolute expiry in mtime.
+            // The first versioned write migrates the file in place.
+            $revision = 'legacy:' . hash('sha256', $stat['dev'] . ':' . $stat['ino'] . ':' . $stat['mtime'] . ':' . $raw);
+            return new SessionRecord($raw, $revision);
+        }
+
+        $offset = strlen(self::MAGIC);
+        $revision = substr($raw, $offset, self::REVISION_BYTES);
+        if (!RandomToken::matchesHex($revision, 16) || ($raw[$offset + self::REVISION_BYTES] ?? null) !== "\0") {
+            throw new StorageException('Invalid versioned session record.');
+        }
+        return new SessionRecord(substr($raw, $offset + self::REVISION_BYTES + 1), $revision);
+    }
+
+    private function publish(string $path, #[\SensitiveParameter] string $data, int $expires): string
+    {
+        $this->assertWritableDestination($path);
+        $revision = RandomToken::generateHex(16);
+        // One reserved temporary name per lock stripe, never per client ID.
+        // A later write can clean a temporary file left by a crashed process.
+        $temporary = $this->savePath . DIRECTORY_SEPARATOR . '!componenta-session-tmp-' . $this->stripe($path);
+        $this->delete($temporary);
+        $created = false;
+        try {
+            FileWriter::create($temporary, [self::MAGIC . $revision . "\0", $data]);
+            $created = true;
+            if (!@touch($temporary, $expires)) {
+                throw new StorageException('Failed to set session expiration.');
+            }
+            $this->assertWritableDestination($path);
+            // Payload, revision and expiry become visible together via rename.
+            if (!@rename($temporary, $path)) {
+                throw new StorageException('Failed to publish session file.');
+            }
+            clearstatcache(true, $path);
+            return $revision;
+        } catch (\Throwable $failure) {
+            if ($created) {
+                try {
+                    $this->delete($temporary);
+                } catch (\Throwable $cleanup) {
+                    throw new StorageException('Session publication failed and temporary cleanup failed.', previous: $failure);
+                }
+            }
+            throw $failure instanceof StorageException ? $failure : new StorageException('Failed to write session.', previous: $failure);
+        }
+    }
+
+    private function assertWritableDestination(string $path): void
+    {
+        clearstatcache(true, $path);
+        if (@lstat($path) !== false && $this->stat($path) === null) {
+            throw new StorageException('Session destination is not an unlinked regular file.');
+        }
+    }
+
+    private function delete(string $path): void
+    {
+        clearstatcache(true, $path);
+        if (@lstat($path) === false) {
+            return;
+        }
+        if ($this->stat($path) === null || !@unlink($path)) {
+            throw new StorageException('Failed to delete session file.');
+        }
+        clearstatcache(true, $path);
+    }
+
+    /** @param list<string> $paths */
+    private function locked(array $paths, int $mode, \Closure $operation): mixed
+    {
+        $stripes = array_unique(array_map($this->stripe(...), $paths));
+        sort($stripes, SORT_STRING);
+        $handles = [];
+        try {
+            foreach ($stripes as $stripe) {
+                // Stable separate lock inodes survive atomic data-file replacement.
+                $lock = $this->savePath . DIRECTORY_SEPARATOR . '!componenta-session-lock-' . $stripe;
+                $this->assertWritableDestination($lock);
+                $handle = @fopen($lock, DIRECTORY_SEPARATOR === '/' ? 'c+bn' : 'c+b');
+                if ($handle === false) {
+                    throw new StorageException('Failed to open session lock.');
+                }
+                $handles[] = $handle;
+                $opened = fstat($handle);
+                $named = $this->stat($lock);
+                if ($opened === false || $named === null || $opened['dev'] !== $named['dev']
+                    || $opened['ino'] !== $named['ino'] || !flock($handle, $mode)) {
+                    throw new StorageException('Failed to acquire session lock.');
+                }
+                $named = $this->stat($lock);
+                if ($named === null || $opened['dev'] !== $named['dev'] || $opened['ino'] !== $named['ino']) {
+                    throw new StorageException('Session lock changed during acquisition.');
+                }
+            }
+            return $operation();
+        } finally {
+            foreach (array_reverse($handles) as $handle) {
+                fclose($handle);
+            }
+        }
+    }
+
+    private function stripe(string $path): string
+    {
+        return substr(hash('sha256', basename($path)), 0, 2);
+    }
+
+    private function expiry(int $ttl): int
+    {
+        $now = $this->clock->now()->getTimestamp();
+        if ($ttl < 1 || $now > PHP_INT_MAX - $ttl) {
+            throw new \InvalidArgumentException('Session TTL is outside the supported range.');
+        }
+        return $now + $ttl;
     }
 
     private function getPath(SessionId $id): string
     {
-        // Preserve the filenames of existing standard lower-case IDs. Other
-        // opaque identifiers get a bounded, disjoint filesystem-safe key.
         $key = preg_match('/\A[a-z0-9_-]{1,128}\z/D', $id->value) === 1
             ? $id->value
             : '~' . hash('sha256', $id->value);
-
         return $this->savePath . DIRECTORY_SEPARATOR . $this->prefix . $key;
     }
 }
