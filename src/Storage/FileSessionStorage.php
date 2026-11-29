@@ -13,6 +13,9 @@ final readonly class FileSessionStorage implements SessionStorageInterface
         private string $savePath,
         private string $prefix = 'sess_',
     ) {
+        if (preg_match('/\A[A-Za-z0-9_-]{1,64}\z/D', $prefix) !== 1) {
+            throw new \InvalidArgumentException('Invalid session file prefix.');
+        }
         if (!is_dir($this->savePath)) {
             if (!mkdir($this->savePath, 0700, true) && !is_dir($this->savePath)) {
                 throw new StorageException("Failed to create session save path: {$this->savePath}");
@@ -24,7 +27,7 @@ final readonly class FileSessionStorage implements SessionStorageInterface
     {
         $path = $this->getPath($id);
 
-        if (!file_exists($path)) {
+        if (is_link($path) || !is_file($path)) {
             return null;
         }
 
@@ -41,7 +44,8 @@ final readonly class FileSessionStorage implements SessionStorageInterface
     {
         $path = $this->getPath($id);
 
-        if (file_put_contents($path, $data, LOCK_EX) === false) {
+        if (is_link($path) || (file_exists($path) && !is_file($path))
+            || file_put_contents($path, $data, LOCK_EX) === false) {
             throw StorageException::writeFailed($id);
         }
 
@@ -52,7 +56,7 @@ final readonly class FileSessionStorage implements SessionStorageInterface
     {
         $path = $this->getPath($id);
 
-        if (file_exists($path) && !unlink($path)) {
+        if (is_link($path) || (file_exists($path) && (!is_file($path) || !unlink($path)))) {
             throw StorageException::destroyFailed($id);
         }
     }
@@ -61,7 +65,7 @@ final readonly class FileSessionStorage implements SessionStorageInterface
     {
         $path = $this->getPath($id);
 
-        if (!file_exists($path)) {
+        if (is_link($path) || !is_file($path)) {
             return false;
         }
 
@@ -77,7 +81,7 @@ final readonly class FileSessionStorage implements SessionStorageInterface
         $pattern = $this->savePath . DIRECTORY_SEPARATOR . $this->prefix . '*';
 
         foreach (glob($pattern) as $file) {
-            if (!is_file($file)) {
+            if (is_link($file) || !is_file($file)) {
                 continue;
             }
 
@@ -95,6 +99,12 @@ final readonly class FileSessionStorage implements SessionStorageInterface
 
     private function getPath(SessionId $id): string
     {
-        return $this->savePath . DIRECTORY_SEPARATOR . $this->prefix . $id->value;
+        // Preserve the filenames of existing standard lower-case IDs. Other
+        // opaque identifiers get a bounded, disjoint filesystem-safe key.
+        $key = preg_match('/\A[a-z0-9_-]{1,128}\z/D', $id->value) === 1
+            ? $id->value
+            : '~' . hash('sha256', $id->value);
+
+        return $this->savePath . DIRECTORY_SEPARATOR . $this->prefix . $key;
     }
 }

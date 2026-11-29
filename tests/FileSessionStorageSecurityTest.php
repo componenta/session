@@ -1,0 +1,55 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\Session\Tests;
+
+use Componenta\Session\SessionId;
+use Componenta\Session\Storage\FileSessionStorage;
+use PHPUnit\Framework\TestCase;
+
+final class FileSessionStorageSecurityTest extends TestCase
+{
+    private string $directory;
+
+    protected function setUp(): void
+    {
+        $this->directory = sys_get_temp_dir() . '/componenta-session-' . bin2hex(random_bytes(16));
+        mkdir($this->directory, 0700);
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (glob($this->directory . '/*') ?: [] as $file) {
+            if (is_file($file) || is_link($file)) {
+                unlink($file);
+            }
+        }
+        rmdir($this->directory);
+    }
+
+    public function testOpaqueIdsNeverBecomeFilesystemPaths(): void
+    {
+        $storage = new FileSessionStorage($this->directory);
+        $ids = ['abc', '../outside', 'dir/file', 'dir\\file', 'ABC', str_repeat('x', 2048), 'a+b c'];
+        foreach ($ids as $i => $value) {
+            $id = new SessionId($value);
+            $storage->write($id, (string) $i, 60);
+            self::assertSame((string) $i, $storage->read($id));
+            self::assertTrue($storage->exists($id));
+        }
+        self::assertCount(count($ids), glob($this->directory . '/sess_*') ?: []);
+        self::assertFileExists($this->directory . '/sess_abc');
+        foreach ($ids as $i => $value) {
+            self::assertSame((string) $i, $storage->read(new SessionId($value)));
+            $storage->destroy(new SessionId($value));
+        }
+        self::assertSame([], glob($this->directory . '/sess_*') ?: []);
+    }
+
+    public function testRejectsPathLikePrefix(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new FileSessionStorage($this->directory, '../');
+    }
+}
