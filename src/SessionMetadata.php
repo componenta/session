@@ -37,6 +37,7 @@ final class SessionMetadata
         ];
     }
 
+    /** @param array<array-key, mixed> $data */
     public static function fromArray(array $data, ?\DateTimeImmutable $now = null): self
     {
         if (!is_int($data['created_at'] ?? null) || !is_int($data['last_used_at'] ?? null)) {

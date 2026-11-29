@@ -8,20 +8,26 @@ use Componenta\Session\Exception\AttributeNotFoundException;
 use Componenta\Session\Exception\AttributeTypeMismatchException;
 use Componenta\Stdlib\DefaultValue;
 
+/** @implements \IteratorAggregate<array-key, mixed> */
 final class SessionData implements \Countable, \IteratorAggregate
 {
     private const string ATTRIBUTES_KEY = '_attributes';
     private const string FLASH_KEY = '_flash';
 
+    /** @var array<array-key, list<string>> */
+    private array $flashCurrent;
+    /** @var array<array-key, list<string>> */
+    private array $flashNew;
+
     /**
-     * @param array<string, mixed> $attributes
-     * @param array<string, list<string>> $flashCurrent Messages available in current request
-     * @param array<string, list<string>> $flashNew Messages added during current request
+     * @param array<array-key, mixed> $attributes
+     * @param array<array-key, mixed> $flashCurrent Messages available in current request
+     * @param array<array-key, mixed> $flashNew Messages added during current request
      */
     public function __construct(
         private array $attributes = [],
-        private array $flashCurrent = [],
-        private array $flashNew = [],
+        array $flashCurrent = [],
+        array $flashNew = [],
     ) {
         $this->flashCurrent = self::normalizeFlashes($flashCurrent);
         $this->flashNew = self::normalizeFlashes($flashNew);
@@ -111,6 +117,7 @@ final class SessionData implements \Countable, \IteratorAggregate
     }
 
     /**
+     * @param array<array-key, mixed>|null $default
      * @return array<array-key, mixed>
      */
     public function getArray(string $key, ?array $default = null): array
@@ -142,7 +149,7 @@ final class SessionData implements \Countable, \IteratorAggregate
     // === Filtering ===
 
     /**
-     * @return array<string, mixed>
+     * @return array<array-key, mixed>
      */
     public function only(string ...$keys): array
     {
@@ -150,7 +157,7 @@ final class SessionData implements \Countable, \IteratorAggregate
     }
 
     /**
-     * @return array<string, mixed>
+     * @return array<array-key, mixed>
      */
     public function except(string ...$keys): array
     {
@@ -162,10 +169,11 @@ final class SessionData implements \Countable, \IteratorAggregate
     public function increment(string $key, int $step = 1): int
     {
         $value = $this->has($key) ? $this->getInt($key) : 0;
-        $value += $step;
-        if (!is_int($value)) {
+        if (($step > 0 && $value > PHP_INT_MAX - $step)
+            || ($step < 0 && $value < PHP_INT_MIN - $step)) {
             throw new \OverflowException('Session integer increment overflow.');
         }
+        $value += $step;
         $this->set($key, $value);
 
         return $value;
@@ -173,10 +181,12 @@ final class SessionData implements \Countable, \IteratorAggregate
 
     public function decrement(string $key, int $step = 1): int
     {
-        $value = ($this->has($key) ? $this->getInt($key) : 0) - $step;
-        if (!is_int($value)) {
+        $value = $this->has($key) ? $this->getInt($key) : 0;
+        if (($step > 0 && $value < PHP_INT_MIN + $step)
+            || ($step < 0 && $value > PHP_INT_MAX + $step)) {
             throw new \OverflowException('Session integer decrement overflow.');
         }
+        $value -= $step;
         $this->set($key, $value);
         return $value;
     }
@@ -263,7 +273,7 @@ final class SessionData implements \Countable, \IteratorAggregate
     }
 
     /**
-     * @return array<string, list<string>>
+     * @return array<array-key, list<string>>
      */
     public function getAllFlashes(): array
     {
@@ -274,7 +284,7 @@ final class SessionData implements \Countable, \IteratorAggregate
     }
 
     /**
-     * @return array<string, list<string>>
+     * @return array<array-key, list<string>>
      */
     public function peekAllFlashes(): array
     {
@@ -306,6 +316,7 @@ final class SessionData implements \Countable, \IteratorAggregate
         return count($this->attributes);
     }
 
+    /** @return \Generator<array-key, mixed> */
     public function getIterator(): \Generator
     {
         yield from $this->attributes;
@@ -314,7 +325,7 @@ final class SessionData implements \Countable, \IteratorAggregate
     // === Serialization ===
 
     /**
-     * @return array<string, mixed>
+     * @return array<array-key, mixed>
      */
     public function all(): array
     {
@@ -322,7 +333,7 @@ final class SessionData implements \Countable, \IteratorAggregate
     }
 
     /**
-     * @return list<string>
+     * @return list<array-key>
      */
     public function keys(): array
     {
@@ -335,7 +346,7 @@ final class SessionData implements \Countable, \IteratorAggregate
     }
 
     /**
-     * @return array<string, mixed>
+     * @return array<array-key, mixed>
      */
     public function toArray(): array
     {

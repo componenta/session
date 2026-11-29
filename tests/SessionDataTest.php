@@ -103,4 +103,37 @@ final class SessionDataTest extends TestCase
         $message = 123;
         self::assertSame(['original'], $data->peekFlashes('notice'));
     }
+
+    public function testIntegerArithmeticRetainsExactBoundaryValuesAndRejectsOverflowWithoutMutation(): void
+    {
+        $data = new SessionData(['counter' => 0]);
+        self::assertSame(PHP_INT_MIN, $data->increment('counter', PHP_INT_MIN));
+        self::assertSame(0, $data->decrement('counter', PHP_INT_MIN));
+        self::assertSame(PHP_INT_MAX, $data->increment('counter', PHP_INT_MAX));
+
+        foreach ([
+            fn () => $data->increment('counter', 1),
+            fn () => $data->decrement('counter', -1),
+        ] as $operation) {
+            try {
+                $operation();
+                self::fail('Expected integer overflow.');
+            } catch (\OverflowException) {
+                self::assertSame(PHP_INT_MAX, $data->getInt('counter'));
+            }
+        }
+
+        $data->set('counter', PHP_INT_MIN);
+        foreach ([
+            fn () => $data->decrement('counter', 1),
+            fn () => $data->increment('counter', -1),
+        ] as $operation) {
+            try {
+                $operation();
+                self::fail('Expected integer overflow.');
+            } catch (\OverflowException) {
+                self::assertSame(PHP_INT_MIN, $data->getInt('counter'));
+            }
+        }
+    }
 }

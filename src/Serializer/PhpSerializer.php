@@ -12,11 +12,11 @@ use Componenta\Session\Exception\SerializationException;
  */
 final readonly class PhpSerializer implements SessionSerializerInterface
 {
-    /** @var bool|list<class-string> */
+    /** @var bool|list<non-empty-string> */
     private bool|array $allowedClasses;
 
     /**
-     * @param bool|list<class-string> $allowedClasses False by default, or an explicit allowlist.
+     * @param bool|array<array-key, mixed> $allowedClasses False by default, or an explicit allowlist.
      */
     public function __construct(bool|array $allowedClasses = false, private int $maxDepth = 512)
     {
@@ -27,11 +27,14 @@ final readonly class PhpSerializer implements SessionSerializerInterface
             if (!array_is_list($allowedClasses)) {
                 throw new \InvalidArgumentException('Allowed classes must be a list.');
             }
+            $validated = [];
             foreach ($allowedClasses as $class) {
                 if (!is_string($class) || $class === '' || str_contains($class, "\0")) {
                     throw new \InvalidArgumentException('Invalid allowed class name.');
                 }
+                $validated[] = $class;
             }
+            $allowedClasses = $validated;
         }
         $this->allowedClasses = $allowedClasses;
     }
@@ -70,6 +73,7 @@ final readonly class PhpSerializer implements SessionSerializerInterface
     /**
      * Inspect values without invoking their getters. Track reference cells and
      * object identity so recursive arrays and allowed object cycles terminate.
+     * @param array<array-key, mixed> $data
      */
     private function validateGraph(#[\SensitiveParameter] array $data): void
     {
@@ -122,7 +126,12 @@ final readonly class PhpSerializer implements SessionSerializerInterface
         return false;
     }
 
-    /** Convert native diagnostics rather than accepting partial/trailing data. */
+    /**
+     * Convert native diagnostics rather than accepting partial/trailing data.
+     * @template T
+     * @param \Closure(): T $operation
+     * @return T
+     */
     private function checked(\Closure $operation): mixed
     {
         set_error_handler(

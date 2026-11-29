@@ -7,10 +7,10 @@ namespace Componenta\Session;
 readonly class SessionConfig
 {
     /**
-     * @param positive-int $ttl Session TTL in seconds
-     * @param positive-int $gcMaxLifetime GC max lifetime in seconds
-     * @param int<0, 100> $gcProbability GC probability percentage (0 = never, 100 = always)
-     * @param positive-int $absoluteLifetime Maximum age from initial creation, in seconds
+     * @param int $ttl Session TTL in seconds
+     * @param int $gcMaxLifetime GC max lifetime in seconds
+     * @param int $gcProbability GC probability percentage (0 = never, 100 = always)
+     * @param int $absoluteLifetime Maximum age from initial creation, in seconds
      */
     public function __construct(
         public int $ttl = 3600,

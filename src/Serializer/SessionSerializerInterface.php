@@ -9,14 +9,14 @@ use Componenta\Session\Exception\SerializationException;
 interface SessionSerializerInterface
 {
     /**
-     * @param array<string, mixed> $data
+     * @param array<array-key, mixed> $data
      *
      * @throws SerializationException
      */
     public function serialize(array $data): string;
 
     /**
-     * @return array<string, mixed>
+     * @return array<array-key, mixed>
      *
      * @throws SerializationException
      */

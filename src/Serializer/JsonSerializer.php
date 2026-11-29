@@ -9,11 +9,15 @@ use Componenta\Session\Exception\SerializationException;
 /** JSON-compatible values only; no object callbacks or PHP object hydration. */
 final readonly class JsonSerializer implements SessionSerializerInterface
 {
-    public function __construct(private int $maxDepth = 128, private int $maxBytes = 1048576)
+    /** @var int<1, 512> */
+    private int $maxDepth;
+
+    public function __construct(int $maxDepth = 128, private int $maxBytes = 1048576)
     {
         if ($maxDepth < 1 || $maxDepth > 512) {
             throw new \InvalidArgumentException('JSON session depth must be between 1 and 512.');
         }
+        $this->maxDepth = $maxDepth;
         if ($maxBytes < 2) {
             throw new \InvalidArgumentException('JSON session size limit must be at least two bytes.');
         }
@@ -49,7 +53,10 @@ final readonly class JsonSerializer implements SessionSerializerInterface
         }
     }
 
-    /** Charge a lower bound on the wire size before expanding shared array graphs. */
+    /**
+     * Charge a lower bound on the wire size before expanding shared array graphs.
+     * @param array<array-key, mixed> $data
+     */
     private function validate(#[\SensitiveParameter] array $data, int $depth, int &$remaining): void
     {
         if ($depth > $this->maxDepth) {
