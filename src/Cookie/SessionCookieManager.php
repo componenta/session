@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Componenta\Session\Cookie;
 
 use Componenta\Http\Cookie\Cookie;
+use Componenta\Http\Cookie\CookieHeader;
 use Componenta\Http\Cookie\SetCookieHeaders;
 use Componenta\Session\SessionCookieOptions;
 use Componenta\Session\SessionId;
@@ -15,13 +16,22 @@ final class SessionCookieManager implements SessionCookieManagerInterface
 {
     public function read(ServerRequestInterface $request, string $cookieName): ?SessionId
     {
-        $cookies = $request->getCookieParams();
-
-        if (!isset($cookies[$cookieName]) || !is_string($cookies[$cookieName]) || $cookies[$cookieName] === '') {
+        try {
+            $value = CookieHeader::readValue(
+                $request->getHeader('Cookie'),
+                $request->getCookieParams(),
+                $cookieName,
+            );
+        } catch (\InvalidArgumentException) {
             return null;
         }
 
-        return new SessionId($cookies[$cookieName]);
+        // Reject decoded control bytes before constructing an opaque ID.
+        if ($value === null || $value === '' || preg_match('/[\x00-\x1F\x7F]/', $value) === 1) {
+            return null;
+        }
+
+        return new SessionId($value);
     }
 
     public function write(

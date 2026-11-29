@@ -83,4 +83,16 @@ final class SessionCookieManagerTest extends TestCase
         yield ['sid', '/', '', false, SameSite::None, null];
         yield ['sid', '/', '', true, SameSite::Lax, -1];
     }
+
+    public function testReadsRawCookieOnceAndRejectsDuplicateFields(): void
+    {
+        $manager = new SessionCookieManager();
+        $request = (new ServerRequest('GET', '/'))
+            ->withCookieParams(['sid' => 'stale'])
+            ->withHeader('Cookie', ['other=x', 'sid=a%252Bb%2B']);
+        self::assertSame('a%2Bb+', $manager->read($request, 'sid')?->value);
+        self::assertNull($manager->read($request->withAddedHeader('Cookie', 'sid=duplicate'), 'sid'));
+        self::assertNull($manager->read($request->withHeader('Cookie', 'sid=%00'), 'sid'));
+        self::assertNull($manager->read($request->withHeader('Cookie', 'other=x'), 'sid'));
+    }
 }
