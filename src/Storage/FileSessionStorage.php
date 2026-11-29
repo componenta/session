@@ -409,7 +409,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
                 throw new StorageLockTimeoutException('Timed out waiting for session storage lock.');
             }
             // Small bounded delay; no wall-clock adjustment can extend the wait.
-            usleep((int) max(1, min(1000, ceil($remaining / 1000))));
+            usleep((int) max(1, min(100, ceil($remaining / 1000))));
             if (self::monotonicNow() - $started >= $budget) {
                 throw new StorageLockTimeoutException('Timed out waiting for session storage lock.');
             }

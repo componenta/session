@@ -183,7 +183,7 @@ function worker(string $directory, string $id, int $count): void
     echo json_encode(['samples' => $samples, 'committed' => $committed, 'conflicts' => $conflicts], JSON_THROW_ON_ERROR), PHP_EOL;
 }
 
-function concurrent(string $source, int $workers, bool $shared, int $iterations = 250): void
+function concurrent(string $source, int $workers, bool $shared, int $iterations = 1000): void
 {
     withDirectory(static function (string $directory) use ($source, $workers, $shared, $iterations): void {
         $store = new FileSessionStorage($directory);

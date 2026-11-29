@@ -42,7 +42,7 @@ jobs:
           set -euo pipefail
           baseline=$(mktemp -d)
           trap 'rm -rf "$baseline"' EXIT
-          git fetch --no-tags --depth=1 origin 2d8b5eee3aea557e7b26b94fdf3b2dd4b6e3159c
+          git fetch --no-tags --depth=1 origin 0c57556d0476f4a3f1fa33be2caacee631e82969
           git archive FETCH_HEAD src | tar -x -C "$baseline"
           SESSION_BENCH_LABEL=baseline-1 php -d opcache.enable_cli=0 benchmarks/session.php "$baseline/src"
           SESSION_BENCH_LABEL=candidate-1 php -d opcache.enable_cli=0 benchmarks/session.php
