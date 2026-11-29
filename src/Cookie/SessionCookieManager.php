@@ -11,6 +11,7 @@ use Componenta\Http\Cookie\Psr7\ResponseCookies;
 use Componenta\Http\Cookie\Psr7\ServerRequestCookies;
 use Componenta\Session\SessionCookieOptions;
 use Componenta\Session\SessionId;
+use Componenta\Session\SessionIdGenerator;
 use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -19,7 +20,7 @@ final class SessionCookieManager implements SessionCookieManagerInterface
 {
     public function __construct(
         private readonly CookieHeaderLimits $limits = new CookieHeaderLimits(),
-        private readonly int $maxIdBytes = 512,
+        private readonly int $maxIdBytes = SessionIdGenerator::MAX_BYTES * 2,
         private readonly bool $legacyFormEncodedValues = false,
         private readonly ClockInterface $clock = new Clock(),
     ) {
@@ -64,14 +65,14 @@ final class SessionCookieManager implements SessionCookieManagerInterface
             default => $definition->createForLifetime($id->value, $options->lifetime, $this->clock->now()->getTimestamp()),
         };
 
-        return ResponseCookies::set($response, $cookie);
+        return ResponseCookies::setExclusive($response, $cookie);
     }
 
     public function clear(
         ResponseInterface $response,
         SessionCookieOptions $options,
     ): ResponseInterface {
-        return ResponseCookies::expire($response, $options->toCookieDefinition());
+        return ResponseCookies::setExclusive($response, $options->toCookieDefinition()->expire());
     }
 
     private function validId(#[\SensitiveParameter] string $value): bool

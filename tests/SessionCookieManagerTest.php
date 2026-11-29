@@ -19,30 +19,29 @@ final class SessionCookieManagerTest extends TestCase
 {
     public function testDefinitionIsValidatedOnceAndReused(): void
     {
-        $options = new SessionCookieOptions(domain: '.EXAMPLE.COM');
+        $options = new SessionCookieOptions(name: 'sid', domain: '.EXAMPLE.COM');
         self::assertSame($options->toCookieDefinition(), $options->toCookieDefinition());
         self::assertSame('example.com', $options->toCookieDefinition()->domain);
     }
 
-    public function testWritesDomainAndReplacesOnlyIdenticalScope(): void
+    public function testWritesDomainAndPreservesUnrelatedCookie(): void
     {
         $manager = new SessionCookieManager();
         $options = new SessionCookieOptions(name: 'sid', domain: '.Example.COM', lifetime: 60);
         $response = new Response(headers: [
             'Set-Cookie' => [
                 'sid=old; Domain=example.com; Path=/',
-                'sid=other; Domain=example.com; Path=/app',
                 'other=x; Path=/',
             ],
         ]);
 
         $headers = $manager->write($response, new SessionId('a+b c'), $options)->getHeader('Set-Cookie');
-        self::assertCount(3, $headers);
-        self::assertSame(['sid=other; Domain=example.com; Path=/app', 'other=x; Path=/'], array_slice($headers, 0, 2));
-        self::assertStringStartsWith('sid=a%2Bb%20c;', $headers[2]);
-        self::assertStringContainsString('Domain=example.com', $headers[2]);
-        self::assertStringNotContainsString('Entity=', $headers[2]);
-        self::assertStringContainsString('Max-Age=60', $headers[2]);
+        self::assertCount(2, $headers);
+        self::assertSame('other=x; Path=/', $headers[0]);
+        self::assertStringStartsWith('sid=a%2Bb%20c;', $headers[1]);
+        self::assertStringContainsString('Domain=example.com', $headers[1]);
+        self::assertStringNotContainsString('Entity=', $headers[1]);
+        self::assertStringContainsString('Max-Age=60', $headers[1]);
     }
 
     public function testClearsWithOriginalScopeAndExplicitExpiry(): void
@@ -66,6 +65,7 @@ final class SessionCookieManagerTest extends TestCase
     {
         $manager = new SessionCookieManager();
         $response = $manager->write(new Response(), new SessionId('abc'), new SessionCookieOptions(
+            name: 'sid',
             path: '',
             domain: '',
             lifetime: 0,
@@ -130,5 +130,35 @@ final class SessionCookieManagerTest extends TestCase
         self::assertNull($manager->read($request->withHeader('Cookie', ['sid=x', '']), 'sid'));
         self::assertNull($manager->read($request->withHeader('Cookie', ''), 'sid'));
         self::assertSame('stale', $manager->read($request, 'sid')?->value);
+    }
+
+    public function testDefaultCookieIsHostOnlyAndHttpOnly(): void
+    {
+        $options = new SessionCookieOptions();
+        self::assertSame('__Host-id', $options->name);
+        $header = (new SessionCookieManager())->write(new Response(), new SessionId('abc'), $options)
+            ->getHeaderLine('Set-Cookie');
+        self::assertStringContainsString('__Host-id=abc', $header);
+        self::assertStringContainsString('Path=/', $header);
+        self::assertStringContainsString('Secure', $header);
+        self::assertStringContainsString('HttpOnly', $header);
+        self::assertStringNotContainsString('Domain=', $header);
+    }
+
+    public function testConflictingSessionCookieScopeIsRejected(): void
+    {
+        $manager = new SessionCookieManager();
+        $options = new SessionCookieOptions(name: 'sid');
+        $response = (new Response())->withHeader('Set-Cookie', 'sid=old; Path=/other; Secure');
+        $this->expectException(InvalidArgumentException::class);
+        $manager->write($response, new SessionId('abc'), $options);
+    }
+
+    public function testConflictingScopeIsAlsoRejectedWhenClearing(): void
+    {
+        $manager = new SessionCookieManager();
+        $response = (new Response())->withHeader('Set-Cookie', 'sid=old; Path=/other; Secure');
+        $this->expectException(InvalidArgumentException::class);
+        $manager->clear($response, new SessionCookieOptions(name: 'sid'));
     }
 }

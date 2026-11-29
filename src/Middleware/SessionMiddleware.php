@@ -26,6 +26,9 @@ final class SessionMiddleware implements MiddlewareInterface
 
     public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
     {
+        // Run optional maintenance before the application performs side effects.
+        $this->maybeRunGc();
+
         $sessionId = $this->cookieManager->read($request, $this->cookieOptions->name);
         $session = $this->sessionManager->start($sessionId);
 
@@ -36,11 +39,14 @@ final class SessionMiddleware implements MiddlewareInterface
         if ($this->sessionManager->isDestroyed($session)) {
             $response = $this->cookieManager->clear($response, $this->cookieOptions);
         } else {
+            // Do not reissue an unchanged credential: a delayed response
+            // could otherwise replace a newer rotated cookie in the browser.
+            if ($sessionId === null || !$sessionId->equals($session->id)) {
+                $response = $this->cookieManager->write($response, $session->id, $this->cookieOptions);
+            }
+            // Validate the outgoing cookie before committing ordinary writes.
             $this->sessionManager->save($session);
-            $response = $this->cookieManager->write($response, $session->id, $this->cookieOptions);
         }
-
-        $this->maybeRunGc();
 
         return $response->withHeader('Cache-Control', 'no-store, private');
     }

@@ -17,7 +17,7 @@ readonly class SessionCookieOptions
      * @param int|null $lifetime Non-negative; Null = session cookie; zero = immediate expiry.
      */
     public function __construct(
-        public string $name = 'Componenta_SESSID',
+        public string $name = '__Host-id',
         public string $path = '/',
         public string $domain = '',
         public bool $secure = true,

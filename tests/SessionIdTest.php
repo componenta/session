@@ -65,4 +65,12 @@ final class SessionIdTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         new SessionIdGenerator(15);
     }
+
+    public function testGeneratorCannotExceedDefaultCookieLimit(): void
+    {
+        $maximum = (new SessionIdGenerator(SessionIdGenerator::MAX_BYTES))->generate();
+        self::assertSame(512, strlen($maximum->value));
+        $this->expectException(InvalidArgumentException::class);
+        new SessionIdGenerator(SessionIdGenerator::MAX_BYTES + 1);
+    }
 }

@@ -169,7 +169,7 @@ final class SessionLifecycleConcurrencyTest extends TestCase
                 return new Response();
             }
         };
-        $request = (new ServerRequest('GET', '/'))->withCookieParams(['Componenta_SESSID' => $session->id->value]);
+        $request = (new ServerRequest('GET', '/'))->withCookieParams(['__Host-id' => $session->id->value]);
         $response = $middleware->process($request, $handler);
         self::assertStringContainsString('Max-Age=0', $response->getHeaderLine('Set-Cookie'));
         self::assertFalse($storage->exists($session->id));
