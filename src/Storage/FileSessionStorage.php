@@ -165,7 +165,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         return $count;
     }
 
-    /** @return array<string, int>|null */
+    /** @return array<array-key, int>|null */
     private function stat(string $path): ?array
     {
         clearstatcache(true, $path);
@@ -179,6 +179,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         return $stat;
     }
 
+    /** @return array<array-key, int>|null */
     private function liveStat(string $path): ?array
     {
         $this->assertWritableDestination($path);
@@ -272,7 +273,13 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         clearstatcache(true, $path);
     }
 
-    /** @param list<string> $paths */
+    /**
+     * @template T
+     * @param list<string> $paths
+     * @param 1|2 $mode
+     * @param \Closure(): T $operation
+     * @return T
+     */
     private function locked(array $paths, int $mode, \Closure $operation): mixed
     {
         $stripes = array_unique(array_map($this->stripe(...), $paths));

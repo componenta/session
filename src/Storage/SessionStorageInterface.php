@@ -42,7 +42,7 @@ interface SessionStorageInterface
     /**
      * Performs garbage collection.
      *
-     * @param positive-int $maxLifetime Backend age limit in seconds; explicit per-record expiry remains authoritative where supported.
+     * @param int $maxLifetime Positive backend age limit in seconds (invalid values rejected); explicit per-record expiry remains authoritative where supported.
      *
      * @return int Number of deleted sessions
      *

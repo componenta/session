@@ -244,6 +244,7 @@ final class SessionManager implements SessionManagerInterface
         }
     }
 
+    /** @param array<array-key, mixed> $data */
     private function hydrate(SessionId $id, array $data, \DateTimeImmutable $now): Session
     {
         if (!is_array($data[self::METADATA_KEY] ?? null) || !is_array($data[self::DATA_KEY] ?? null)) {
