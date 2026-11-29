@@ -82,4 +82,48 @@ final class JsonSerializerTest extends TestCase
         $this->expectException(SerializationException::class);
         $serializer->serialize([[[]]]);
     }
+
+    public function testExactDepthBoundaryRoundTrips(): void
+    {
+        foreach ([1 => [], 2 => [[1]], 3 => [[[1]]]] as $depth => $data) {
+            $serializer = new JsonSerializer($depth);
+            self::assertSame($data, $serializer->unserialize($serializer->serialize($data)));
+        }
+    }
+
+    public function testExactEncodedSizeBoundaryRoundTrips(): void
+    {
+        foreach ([[], ['a'], ['' => 1], [2 => 'a'], ["\n"], ['é']] as $data) {
+            $encoded = (new JsonSerializer())->serialize($data);
+            $serializer = new JsonSerializer(maxBytes: strlen($encoded));
+            self::assertSame($encoded, $serializer->serialize($data));
+            self::assertSame($data, $serializer->unserialize($encoded));
+        }
+    }
+
+    public function testRejectsSizeExcessOnBothBoundaries(): void
+    {
+        $serializer = new JsonSerializer(maxBytes: 5);
+        foreach ([
+            fn () => $serializer->serialize(["\n"]),
+            fn () => $serializer->unserialize('["ab"]'),
+        ] as $operation) {
+            try {
+                $operation();
+                self::fail('Oversized payload accepted.');
+            } catch (SerializationException $error) {
+                self::assertInstanceOf(\UnexpectedValueException::class, $error->getPrevious());
+            }
+        }
+    }
+
+    public function testSharedArrayExpansionIsBoundedBeforeEncoding(): void
+    {
+        $data = ['x'];
+        for ($i = 0; $i < 24; $i++) {
+            $data = [$data, $data];
+        }
+        $this->expectException(SerializationException::class);
+        (new JsonSerializer(maxBytes: 64))->serialize($data);
+    }
 }

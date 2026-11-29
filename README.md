@@ -78,7 +78,9 @@ messages forward before newly added messages.
 
 JsonSerializer accepts arrays and JSON-compatible scalar values. It rejects
 objects, resources, invalid UTF-8, nonfinite floats, recursive or overly
-deep data. References are not preserved. PhpSerializer is an explicit
+deep data. References are not preserved. The serializer limits encoded and
+incoming JSON bytes (maxBytes, 1 MiB by default), and bounds shared-array
+expansion before encoding. Configure serializer and storage limits together. PhpSerializer is an explicit
 trusted-data compatibility option; object classes are disabled by default,
 but PHP unserialize() remains unsafe for untrusted input, even with an
 allowlist. Do not automatically fall back from JSON to PHP serialization.
