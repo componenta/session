@@ -366,13 +366,16 @@ final class SessionData implements \Countable, \IteratorAggregate
             if (!is_array($messages) || !array_is_list($messages)) {
                 throw new \InvalidArgumentException('Invalid flash message list.');
             }
+            $copy = [];
             foreach ($messages as $message) {
                 if (!is_string($message)) {
                     throw new \InvalidArgumentException('Invalid flash message.');
                 }
+                // Copy scalar slots rather than retaining caller-owned references.
+                $copy[] = $message;
             }
-            if ($messages !== []) {
-                $result[$type] = $messages;
+            if ($copy !== []) {
+                $result[$type] = $copy;
             }
         }
         return $result;

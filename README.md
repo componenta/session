@@ -51,7 +51,9 @@ File storage holds stable striped locks only during storage operations and
 uses same-directory publication. Revision checks protect against lost writes
 and stale restoration, not against already executed application side effects.
 Rotation is synchronized, but not a power-loss-atomic two-file transaction.
-All processes must use the same format and a private local filesystem; do not
+All processes must use the same format and a private local filesystem. On POSIX,
+the directory must have no group or other permission bits; use 0700. On Windows,
+configure private ACLs externally. Do not
 remove lock files while workers are active. Both built-in backends default to
 a 1 MiB payload limit (maxPayloadBytes).
 

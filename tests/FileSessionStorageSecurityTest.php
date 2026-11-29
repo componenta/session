@@ -66,4 +66,17 @@ final class FileSessionStorageSecurityTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         new FileSessionStorage($this->directory, '../');
     }
+
+    public function testRejectsExistingSharedDirectoryOnPosix(): void
+    {
+        if (DIRECTORY_SEPARATOR !== '/' || !@chmod($this->directory, 0777)) {
+            self::markTestSkipped('POSIX directory mode required.');
+        }
+        try {
+            $this->expectException(\Componenta\Session\Exception\StorageException::class);
+            new FileSessionStorage($this->directory);
+        } finally {
+            chmod($this->directory, 0700);
+        }
+    }
 }

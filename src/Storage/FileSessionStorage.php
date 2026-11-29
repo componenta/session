@@ -45,6 +45,17 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         if ($resolved === false || !is_dir($resolved)) {
             throw new StorageException('Failed to resolve session directory.');
         }
+        if (!is_readable($resolved) || !is_writable($resolved)
+            || (DIRECTORY_SEPARATOR === '/' && !is_executable($resolved))) {
+            throw new StorageException('Session directory is inaccessible.');
+        }
+        if (DIRECTORY_SEPARATOR === '/') {
+            clearstatcache(true, $resolved);
+            $permissions = @fileperms($resolved);
+            if ($permissions === false || ($permissions & 0077) !== 0) {
+                throw new StorageException('Session directory must not permit group or other access.');
+            }
+        }
         $this->savePath = $resolved;
     }
 

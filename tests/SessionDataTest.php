@@ -95,4 +95,12 @@ final class SessionDataTest extends TestCase
         self::assertSame([], $data->getAllFlashes());
         self::assertTrue($data->isEmpty());
     }
+
+    public function testFlashConstructorDoesNotRetainCallerOwnedScalarReferences(): void
+    {
+        $message = 'original';
+        $data = new SessionData(flashCurrent: ['notice' => [&$message]]);
+        $message = 123;
+        self::assertSame(['original'], $data->peekFlashes('notice'));
+    }
 }
