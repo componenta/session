@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Session\Tests;
 
+use Componenta\Http\Cookie\CookieHeaderLimits;
 use Componenta\Session\Cookie\SessionCookieManager;
 use Componenta\Session\SameSite;
 use Componenta\Session\SessionCookieOptions;
@@ -117,5 +118,17 @@ final class SessionCookieManagerTest extends TestCase
         self::assertNull($manager->read($request->withAddedHeader('Cookie', 'sid=duplicate'), 'sid'));
         self::assertNull($manager->read($request->withHeader('Cookie', 'sid=%00'), 'sid'));
         self::assertNull($manager->read($request->withHeader('Cookie', 'other=x'), 'sid'));
+    }
+
+    public function testWireLimitsAreEnforcedWithoutFallingBackToParsedCredentials(): void
+    {
+        $manager = new SessionCookieManager(new CookieHeaderLimits(maxBytes: 5, maxPairs: 1, maxFields: 1));
+        $request = (new ServerRequest('GET', '/'))->withCookieParams(['sid' => 'stale']);
+
+        self::assertSame('x', $manager->read($request->withHeader('Cookie', 'sid=x'), 'sid')?->value);
+        self::assertNull($manager->read($request->withHeader('Cookie', 'sid=xy'), 'sid'));
+        self::assertNull($manager->read($request->withHeader('Cookie', ['sid=x', '']), 'sid'));
+        self::assertNull($manager->read($request->withHeader('Cookie', ''), 'sid'));
+        self::assertSame('stale', $manager->read($request, 'sid')?->value);
     }
 }
