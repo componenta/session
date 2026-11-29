@@ -55,14 +55,14 @@ final class ArraySessionStorage implements VersionedSessionStorageInterface
         SessionId $id,
         ?string $expectedRevision,
         #[\SensitiveParameter] string $data,
-        int $ttl,
+        int $expiresAt,
     ): ?string {
-        $expires = $this->expiry($ttl);
-        if ($this->readVersioned($id)?->revision !== $expectedRevision) {
+        if ($this->readVersioned($id)?->revision !== $expectedRevision
+            || $expiresAt <= $this->clock->now()->getTimestamp()) {
             return null;
         }
 
-        return $this->publish($id, $data, $expires);
+        return $this->publish($id, $data, $expiresAt);
     }
 
     public function rotate(
@@ -70,18 +70,18 @@ final class ArraySessionStorage implements VersionedSessionStorageInterface
         ?string $expectedRevision,
         SessionId $newId,
         #[\SensitiveParameter] string $data,
-        int $ttl,
+        int $expiresAt,
     ): ?string {
         if ($oldId->equals($newId)) {
             throw new \InvalidArgumentException('Session rotation requires distinct IDs.');
         }
-        $expires = $this->expiry($ttl);
         if ($this->readVersioned($oldId)?->revision !== $expectedRevision
-            || $this->readVersioned($newId) !== null) {
+            || $this->readVersioned($newId) !== null
+            || $expiresAt <= $this->clock->now()->getTimestamp()) {
             return null;
         }
 
-        $revision = $this->publish($newId, $data, $expires);
+        $revision = $this->publish($newId, $data, $expiresAt);
         $this->destroy($oldId);
         return $revision;
     }

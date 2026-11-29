@@ -19,7 +19,7 @@ try {
     if (fgets(STDIN) !== "go\n") {
         throw new RuntimeException('Invalid synchronization signal.');
     }
-    $revision = $storage->compareAndWrite($id, $record->revision, $argv[3], 300);
+    $revision = $storage->compareAndWrite($id, $record->revision, $argv[3], time() + 300);
     fwrite(STDOUT, $revision === null ? "conflict\n" : "saved\n");
     fflush(STDOUT);
 } catch (Throwable $error) {

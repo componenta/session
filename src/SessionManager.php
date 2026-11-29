@@ -43,6 +43,8 @@ final class SessionManager implements SessionManagerInterface
             } catch (\Throwable $failure) {
                 throw SessionException::startFailed('Invalid session data', $failure);
             }
+
+            $now = $this->clock->now();
             if ($this->remainingLifetime($session, $now) > 0
                 && $this->remainingSince($session->metadata->lastUsedAt->getTimestamp(), $this->config->ttl, $now->getTimestamp()) > 0) {
                 $session->metadata->touch($now);
@@ -71,7 +73,7 @@ final class SessionManager implements SessionManagerInterface
             $raw = $this->encode($session, $now);
             $this->state($session);
             $revision = $this->storage->compareAndWrite(
-                $state['id'], $state['revision'], $raw, $this->ttl($session),
+                $state['id'], $state['revision'], $raw, $this->expiresAt($session, $now),
             );
             if ($revision === null) {
                 throw new SessionConflictException('Session changed, expired or was destroyed before save.');
@@ -123,7 +125,7 @@ final class SessionManager implements SessionManagerInterface
             $raw = $this->encode($session, $now);
             $this->state($session);
             $revision = $this->storage->rotate(
-                $old, $state['revision'], $new, $raw, $this->ttl($session),
+                $old, $state['revision'], $new, $raw, $this->expiresAt($session, $now),
             );
             if ($revision === null) {
                 throw new SessionConflictException('Session changed or the generated ID is already in use.');
@@ -225,7 +227,7 @@ final class SessionManager implements SessionManagerInterface
 
     private function remainingSince(int $start, int $lifetime, int $current): int
     {
-        $deadline = $start > PHP_INT_MAX - $lifetime ? PHP_INT_MAX : $start + $lifetime;
+        $deadline = $this->deadline($start, $lifetime);
 
         if ($current >= $deadline) {
             return 0;
@@ -234,13 +236,21 @@ final class SessionManager implements SessionManagerInterface
         return (int) min($lifetime, $deadline - $current);
     }
 
-    private function ttl(Session $session): int
+    private function expiresAt(Session $session, \DateTimeImmutable $activity): int
     {
-        $remaining = $this->remainingLifetime($session, $this->clock->now());
-        if ($remaining === 0) {
-            throw new SessionConflictException('Session reached its absolute lifetime.');
+        $created = $session->metadata->createdAt->getTimestamp();
+        $absolute = $this->deadline($created, $this->config->absoluteLifetime);
+        $idle = $this->deadline($activity->getTimestamp(), $this->config->ttl);
+        $expiresAt = min($absolute, $idle);
+        if ($expiresAt <= $this->clock->now()->getTimestamp()) {
+            throw new SessionConflictException('Session reached its expiration deadline.');
         }
-        return min($this->config->ttl, $remaining);
+        return $expiresAt;
+    }
+
+    private function deadline(int $start, int $lifetime): int
+    {
+        return $start > PHP_INT_MAX - $lifetime ? PHP_INT_MAX : $start + $lifetime;
     }
 
     private function encode(Session $session, \DateTimeImmutable $now): string

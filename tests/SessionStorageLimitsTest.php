@@ -45,11 +45,11 @@ final class SessionStorageLimitsTest extends TestCase
             : new ArraySessionStorage($clock, maxPayloadBytes: 4);
         $old = new SessionId('old');
         $new = new SessionId('new');
-        $revision = $storage->compareAndWrite($old, null, "ab\0c", 60);
+        $revision = $storage->compareAndWrite($old, null, "ab\0c", $clock->now()->getTimestamp() + 60);
         self::assertNotNull($revision);
         foreach ([
-            fn () => $storage->compareAndWrite($old, $revision, '12345', 60),
-            fn () => $storage->rotate($old, $revision, $new, '12345', 60),
+            fn () => $storage->compareAndWrite($old, $revision, '12345', $clock->now()->getTimestamp() + 60),
+            fn () => $storage->rotate($old, $revision, $new, '12345', $clock->now()->getTimestamp() + 60),
         ] as $operation) {
             try {
                 $operation();

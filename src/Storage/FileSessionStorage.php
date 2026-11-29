@@ -80,15 +80,15 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         SessionId $id,
         ?string $expectedRevision,
         #[\SensitiveParameter] string $data,
-        int $ttl,
+        int $expiresAt,
     ): ?string {
         $path = $this->getPath($id);
-        return $this->locked([$path], LOCK_EX, function () use ($path, $expectedRevision, $data, $ttl): ?string {
-            $expires = $this->expiry($ttl);
-            if ($this->readRecord($path)?->revision !== $expectedRevision) {
+        return $this->locked([$path], LOCK_EX, function () use ($path, $expectedRevision, $data, $expiresAt): ?string {
+            if ($this->readRecord($path)?->revision !== $expectedRevision
+                || $expiresAt <= $this->clock->now()->getTimestamp()) {
                 return null;
             }
-            return $this->publish($path, $data, $expires);
+            return $this->publish($path, $data, $expiresAt);
         });
     }
 
@@ -97,7 +97,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         ?string $expectedRevision,
         SessionId $newId,
         #[\SensitiveParameter] string $data,
-        int $ttl,
+        int $expiresAt,
     ): ?string {
         if ($oldId->equals($newId)) {
             throw new \InvalidArgumentException('Session rotation requires distinct IDs.');
@@ -108,13 +108,13 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
             throw new StorageException('Session storage key collision.');
         }
 
-        return $this->locked([$old, $new], LOCK_EX, function () use ($old, $new, $expectedRevision, $data, $ttl): ?string {
-            $expires = $this->expiry($ttl);
-            if ($this->readRecord($old)?->revision !== $expectedRevision || $this->readRecord($new) !== null) {
+        return $this->locked([$old, $new], LOCK_EX, function () use ($old, $new, $expectedRevision, $data, $expiresAt): ?string {
+            if ($this->readRecord($old)?->revision !== $expectedRevision || $this->readRecord($new) !== null
+                || $expiresAt <= $this->clock->now()->getTimestamp()) {
                 return null;
             }
             // The new ID is not exposed until the entire operation succeeds.
-            $revision = $this->publish($new, $data, $expires);
+            $revision = $this->publish($new, $data, $expiresAt);
             try {
                 $this->delete($old);
             } catch (\Throwable $failure) {
