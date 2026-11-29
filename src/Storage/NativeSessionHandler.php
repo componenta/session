@@ -7,55 +7,47 @@ namespace Componenta\Session\Storage;
 use Componenta\Session\Exception\StorageException;
 use Componenta\Session\SessionId;
 
-final class NativeSessionHandler implements SessionStorageInterface
+/**
+ * Raw bridge to a PHP handler that supports direct open/read/write/close calls.
+ * Not a versioned or TTL-enforcing SessionStorageInterface implementation.
+ */
+final class NativeSessionHandler
 {
-    private bool $opened = false;
+    private bool $busy = false;
 
     public function __construct(
-        private(set) readonly \SessionHandlerInterface $handler,
+        private readonly \SessionHandlerInterface $handler,
         private readonly string $savePath = '',
         private readonly string $sessionName = 'PHPSESSID',
     ) {}
 
     public function read(SessionId $id): ?string
     {
-        $this->ensureOpened();
-
-        $data = $this->handler->read($id->value);
-
-        if ($data === false) {
-            throw StorageException::readFailed($id);
-        }
-        if ($data === '') {
-            return null;
-        }
-
-        return $data;
+        return $this->usingHandler(function () use ($id): ?string {
+            $data = $this->handler->read($id->value);
+            if ($data === false) {
+                throw StorageException::readFailed($id);
+            }
+            return $data === '' ? null : $data;
+        });
     }
 
-    public function write(SessionId $id, string $data, int $ttl): void
+    public function write(SessionId $id, #[\SensitiveParameter] string $data): void
     {
-        if ($ttl < 1) {
-            throw new \InvalidArgumentException('Session TTL must be positive.');
-        }
-        $this->ensureOpened();
-
-        $result = $this->handler->write($id->value, $data);
-
-        if ($result === false) {
-            throw StorageException::writeFailed($id);
-        }
+        $this->usingHandler(function () use ($id, $data): void {
+            if (!$this->handler->write($id->value, $data)) {
+                throw StorageException::writeFailed($id);
+            }
+        });
     }
 
     public function destroy(SessionId $id): void
     {
-        $this->ensureOpened();
-
-        $result = $this->handler->destroy($id->value);
-
-        if ($result === false) {
-            throw StorageException::destroyFailed($id);
-        }
+        $this->usingHandler(function () use ($id): void {
+            if (!$this->handler->destroy($id->value)) {
+                throw StorageException::destroyFailed($id);
+            }
+        });
     }
 
     public function exists(SessionId $id): bool
@@ -68,36 +60,54 @@ final class NativeSessionHandler implements SessionStorageInterface
         if ($maxLifetime < 1) {
             throw new \InvalidArgumentException('GC lifetime must be positive.');
         }
-        $this->ensureOpened();
-
-        $result = $this->handler->gc($maxLifetime);
-
-        if ($result === false) {
-            throw StorageException::gcFailed();
-        }
-
-        return is_int($result) ? $result : 0;
+        return $this->usingHandler(function () use ($maxLifetime): int {
+            $count = $this->handler->gc($maxLifetime);
+            if (!is_int($count) || $count < 0) {
+                throw StorageException::gcFailed();
+            }
+            return $count;
+        });
     }
 
-    private function ensureOpened(): void
+    /** @template T
+     * @param \Closure(): T $operation
+     * @return T
+     */
+    private function usingHandler(\Closure $operation): mixed
     {
-        if ($this->opened) {
-            return;
+        if ($this->busy) {
+            throw new StorageException('Native session handler is already in use.');
         }
-
-        $result = $this->handler->open($this->savePath, $this->sessionName);
-
-        if ($result === false) {
-            throw new StorageException('Failed to open session handler');
+        $this->busy = true;
+        try {
+            if (!$this->handler->open($this->savePath, $this->sessionName)) {
+                throw new StorageException('Failed to open native session handler.');
+            }
+            $failure = null;
+            try {
+                return $operation();
+            } catch (\Throwable $error) {
+                $failure = $error;
+                throw $error;
+            } finally {
+                try {
+                    if (!$this->handler->close()) {
+                        throw new StorageException('Failed to close native session handler.');
+                    }
+                } catch (\Throwable $cleanup) {
+                    if ($failure !== null) {
+                        throw new StorageException('Native session operation and close both failed.', previous: $failure);
+                    }
+                    throw new StorageException('Failed to close native session handler.', previous: $cleanup);
+                }
+            }
+        } catch (\Throwable $failure) {
+            throw $failure instanceof StorageException
+                ? $failure : new StorageException('Native session operation failed.', previous: $failure);
+        } finally {
+            $this->busy = false;
         }
-
-        $this->opened = true;
     }
 
-    public function __destruct()
-    {
-        if ($this->opened) {
-            $this->handler->close();
-        }
-    }
+    private function __clone() {}
 }
