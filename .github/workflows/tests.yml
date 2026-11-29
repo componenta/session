@@ -2,7 +2,7 @@ name: Session quality
 on:
   workflow_dispatch:
   push:
-    branches: [main, fix/session-deep-audit-2026-11-29]
+    branches: [main, fix/session-deep-audit-2026-11-29, refactor/shared-clock-2026-11-29]
   pull_request:
 permissions:
   contents: read
