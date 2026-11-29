@@ -21,7 +21,7 @@ interface SessionStorageInterface
     /**
      * Writes raw session data.
      *
-     * @param positive-int $ttl Time-to-live in seconds
+     * @param int $ttl Positive time-to-live in seconds (invalid values rejected by the storage)
      *
      * @throws StorageException When write operation fails
      */

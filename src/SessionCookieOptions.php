@@ -14,7 +14,7 @@ readonly class SessionCookieOptions
 
     /**
      * @param non-empty-string $name Cookie name
-     * @param int<0, max>|null $lifetime Null = session cookie; zero = immediate expiry.
+     * @param int|null $lifetime Non-negative; Null = session cookie; zero = immediate expiry.
      */
     public function __construct(
         public string $name = 'Componenta_SESSID',
