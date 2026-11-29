@@ -19,6 +19,9 @@ interface SessionCookieManagerInterface
         SessionCookieOptions $options,
     ): ResponseInterface;
 
+    /** Reject a downstream response that already stages this credential name. */
+    public function assertUnstaged(ResponseInterface $response, SessionCookieOptions $options): void;
+
     public function clear(
         ResponseInterface $response,
         SessionCookieOptions $options,

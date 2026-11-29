@@ -91,7 +91,9 @@ The default cookie is __Host-id, Secure, HttpOnly, Path=/, host-only,
 SameSite=Lax. The incoming raw Cookie fields are authoritative; malformed
 or duplicate credentials are rejected, with a 512-byte default decoded ID
 limit. Configure a unique explicit name for custom scope. Same-name
-conflicting outgoing scopes are rejected. An unchanged ID is not reissued;
+conflicting outgoing scopes are rejected. SessionMiddleware reserves the
+session cookie name: downstream handlers must not stage it, even with a
+matching scope. Other classifiable cookies are preserved. An unchanged ID is not reissued;
 persistent cookie lifetime is counted from issuance, not sliding.
 The middleware marks responses no-store, private. It stages a new cookie
 before an ordinary save, and runs optional GC before calling the handler.

@@ -34,7 +34,8 @@ final class SessionMiddleware implements MiddlewareInterface
 
         $request = $request->withAttribute(self::REQUEST_ATTRIBUTE, $session);
 
-        $response = $handler->handle($request);
+        $response = $handler->handle($request)->withHeader('Cache-Control', 'no-store, private');
+        $this->cookieManager->assertUnstaged($response, $this->cookieOptions);
 
         if ($this->sessionManager->isDestroyed($session)) {
             $response = $this->cookieManager->clear($response, $this->cookieOptions);
@@ -48,7 +49,7 @@ final class SessionMiddleware implements MiddlewareInterface
             $this->sessionManager->save($session);
         }
 
-        return $response->withHeader('Cache-Control', 'no-store, private');
+        return $response;
     }
 
     private function maybeRunGc(): void

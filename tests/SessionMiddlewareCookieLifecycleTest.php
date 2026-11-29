@@ -83,4 +83,64 @@ final class SessionMiddlewareCookieLifecycleTest extends TestCase
             self::assertSame([], $storage->all());
         }
     }
+
+    public function testDownstreamCannotReissueAnUnchangedCredential(): void
+    {
+        $storage = new ArraySessionStorage();
+        $manager = new SessionManager($storage, config: new SessionConfig(gcProbability: 0));
+        $session = $manager->start();
+        $session->data->set('value', 'original');
+        $manager->save($session);
+        $request = (new ServerRequest('GET', '/'))->withCookieParams(['__Host-id' => $session->id->value]);
+        $handler = new class implements RequestHandlerInterface {
+            public function handle(ServerRequestInterface $request): ResponseInterface
+            {
+                $request->getAttribute(SessionMiddleware::REQUEST_ATTRIBUTE)->data->set('value', 'changed');
+                return (new Response())->withHeader('Set-Cookie', '__Host-id=other; Path=/; Secure; HttpOnly');
+            }
+        };
+
+        try {
+            (new SessionMiddleware($manager))->process($request, $handler);
+            self::fail('Downstream credential was accepted.');
+        } catch (\InvalidArgumentException) {
+            self::assertSame('original', $manager->start($session->id)->data->get('value'));
+        }
+    }
+
+    public function testUnrelatedCookiesArePreservedWithoutReissuingCredential(): void
+    {
+        $storage = new ArraySessionStorage();
+        $manager = new SessionManager($storage, config: new SessionConfig(gcProbability: 0));
+        $session = $manager->start();
+        $manager->save($session);
+        $request = (new ServerRequest('GET', '/'))->withCookieParams(['__Host-id' => $session->id->value]);
+        $handler = new class implements RequestHandlerInterface {
+            public function handle(ServerRequestInterface $request): ResponseInterface
+            {
+                return (new Response())->withHeader('Set-Cookie', ['one=1; Path=/', 'two=2; Path=/']);
+            }
+        };
+        $response = (new SessionMiddleware($manager))->process($request, $handler);
+        self::assertSame(['one=1; Path=/', 'two=2; Path=/'], $response->getHeader('Set-Cookie'));
+    }
+
+    public function testNewSessionCannotBePublishedWhenHandlerStagesItsCookie(): void
+    {
+        $storage = new ArraySessionStorage();
+        $manager = new SessionManager($storage, config: new SessionConfig(gcProbability: 0));
+        $handler = new class implements RequestHandlerInterface {
+            public function handle(ServerRequestInterface $request): ResponseInterface
+            {
+                return (new Response())->withHeader('Set-Cookie', '__Host-id=other; Path=/; Secure');
+            }
+        };
+
+        try {
+            (new SessionMiddleware($manager))->process(new ServerRequest('GET', '/'), $handler);
+            self::fail('Downstream credential was accepted.');
+        } catch (\InvalidArgumentException) {
+            self::assertSame([], $storage->all());
+        }
+    }
 }
