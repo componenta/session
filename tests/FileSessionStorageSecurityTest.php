@@ -98,4 +98,58 @@ final class FileSessionStorageSecurityTest extends TestCase
         self::assertFileExists($unrelated);
         self::assertSame('live', $storage->read($id));
     }
+
+    public function testFailedPublicationPreservesCommittedRecordAndReleasesLock(): void
+    {
+        $storage = new FileSessionStorage($this->directory);
+        $id = new SessionId('original');
+        $storage->write($id, 'committed', 300);
+        $record = $storage->readVersioned($id);
+        self::assertNotNull($record);
+        $name = 'sess_~' . hash('sha256', $id->value);
+        $blocker = $this->directory . '/!componenta-session-tmp-' . substr(hash('sha256', $name), 0, 2);
+        self::assertTrue(mkdir($blocker, 0700));
+        try {
+            try {
+                $storage->compareAndWrite($id, $record->revision, 'changed', time() + 300);
+                self::fail('Publication through an invalid staging path succeeded.');
+            } catch (\Componenta\Session\Exception\StorageException) {
+                self::assertSame('committed', $storage->read($id));
+                self::assertSame($record->revision, $storage->readVersioned($id)?->revision);
+                self::assertDirectoryExists($blocker);
+            }
+        } finally {
+            rmdir($blocker);
+        }
+        self::assertNotNull($storage->compareAndWrite($id, $record->revision, 'corrected', time() + 300));
+        self::assertSame('corrected', $storage->read($id));
+    }
+
+    public function testFailedRotationDoesNotInvalidateOldRecord(): void
+    {
+        $storage = new FileSessionStorage($this->directory);
+        $old = new SessionId('old');
+        $new = new SessionId('new');
+        $storage->write($old, 'committed', 300);
+        $record = $storage->readVersioned($old);
+        self::assertNotNull($record);
+        $name = 'sess_~' . hash('sha256', $new->value);
+        $blocker = $this->directory . '/!componenta-session-tmp-' . substr(hash('sha256', $name), 0, 2);
+        self::assertTrue(mkdir($blocker, 0700));
+        try {
+            try {
+                $storage->rotate($old, $record->revision, $new, 'rotated', time() + 300);
+                self::fail('Rotation through an invalid staging path succeeded.');
+            } catch (\Componenta\Session\Exception\StorageException) {
+                self::assertSame('committed', $storage->read($old));
+                self::assertSame($record->revision, $storage->readVersioned($old)?->revision);
+                self::assertFalse($storage->exists($new));
+            }
+        } finally {
+            rmdir($blocker);
+        }
+        self::assertNotNull($storage->rotate($old, $record->revision, $new, 'rotated', time() + 300));
+        self::assertFalse($storage->exists($old));
+        self::assertSame('rotated', $storage->read($new));
+    }
 }

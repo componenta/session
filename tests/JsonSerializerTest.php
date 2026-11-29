@@ -126,4 +126,15 @@ final class JsonSerializerTest extends TestCase
         $this->expectException(SerializationException::class);
         (new JsonSerializer(maxBytes: 64))->serialize($data);
     }
+
+    public function testInputLimitIsCheckedIndependentlyOfDecodedValueSize(): void
+    {
+        $serializer = new JsonSerializer(maxBytes: 5);
+        self::assertSame([], $serializer->unserialize(' [ ] '));
+
+        // Both documents decode to the same small array. Only the original
+        // wire byte count can distinguish the allowed and rejected input.
+        $this->expectException(SerializationException::class);
+        $serializer->unserialize(' [ ]  ');
+    }
 }
