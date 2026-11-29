@@ -1,0 +1,86 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\Session\Tests;
+
+use Componenta\Session\Cookie\SessionCookieManager;
+use Componenta\Session\SameSite;
+use Componenta\Session\SessionCookieOptions;
+use Componenta\Session\SessionId;
+use InvalidArgumentException;
+use Nyholm\Psr7\Response;
+use Nyholm\Psr7\ServerRequest;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+final class SessionCookieManagerTest extends TestCase
+{
+    public function testWritesDomainAndReplacesOnlyIdenticalScope(): void
+    {
+        $manager = new SessionCookieManager();
+        $options = new SessionCookieOptions(name: 'sid', domain: '.Example.COM', lifetime: 60);
+        $response = new Response(headers: [
+            'Set-Cookie' => [
+                'sid=old; Domain=example.com; Path=/',
+                'sid=other; Domain=example.com; Path=/app',
+                'other=x; Path=/',
+            ],
+        ]);
+
+        $headers = $manager->write($response, new SessionId('a+b c'), $options)->getHeader('Set-Cookie');
+        self::assertCount(3, $headers);
+        self::assertSame(['sid=other; Domain=example.com; Path=/app', 'other=x; Path=/'], array_slice($headers, 0, 2));
+        self::assertStringStartsWith('sid=a%2Bb%20c;', $headers[2]);
+        self::assertStringContainsString('Domain=example.com', $headers[2]);
+        self::assertStringNotContainsString('Entity=', $headers[2]);
+        self::assertStringContainsString('Max-Age=60', $headers[2]);
+    }
+
+    public function testClearsWithOriginalScopeAndExplicitExpiry(): void
+    {
+        $manager = new SessionCookieManager();
+        $options = new SessionCookieOptions(name: '__Host-sid');
+        $response = $manager->write(new Response(), new SessionId('abc'), $options);
+        $headers = $manager->clear($response, $options)->getHeader('Set-Cookie');
+        self::assertSame([
+            '__Host-sid=; Path=/; SameSite=Lax; Secure; HttpOnly; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Max-Age=0',
+        ], $headers);
+    }
+
+    public function testReadsPsrCookieParamsWithoutDecodingTwice(): void
+    {
+        $request = (new ServerRequest('GET', '/'))->withCookieParams(['sid' => 'a+b c']);
+        self::assertSame('a+b c', (new SessionCookieManager())->read($request, 'sid')?->value);
+    }
+
+    public function testOmittedScopeAndZeroLifetime(): void
+    {
+        $manager = new SessionCookieManager();
+        $response = $manager->write(new Response(), new SessionId('abc'), new SessionCookieOptions(
+            path: '',
+            domain: '',
+            lifetime: 0,
+        ));
+        $header = $response->getHeaderLine('Set-Cookie');
+        self::assertStringNotContainsString('Path=', $header);
+        self::assertStringNotContainsString('Domain=', $header);
+        self::assertStringContainsString('Max-Age=0', $header);
+    }
+
+    #[DataProvider('invalidOptions')]
+    public function testRejectsInvalidOptions(string $name, string $path, string $domain, bool $secure, SameSite $sameSite, ?int $lifetime): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        new SessionCookieOptions(name: $name, path: $path, domain: $domain, secure: $secure, sameSite: $sameSite, lifetime: $lifetime);
+    }
+
+    public static function invalidOptions(): iterable
+    {
+        yield ['bad;name', '/', '', true, SameSite::Lax, null];
+        yield ['sid', "/\r\nX: x", '', true, SameSite::Lax, null];
+        yield ['__Host-sid', '/', 'example.com', true, SameSite::Lax, null];
+        yield ['sid', '/', '', false, SameSite::None, null];
+        yield ['sid', '/', '', true, SameSite::Lax, -1];
+    }
+}

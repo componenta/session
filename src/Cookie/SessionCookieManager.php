@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Componenta\Session\Cookie;
 
+use Componenta\Http\Cookie\Cookie;
+use Componenta\Http\Cookie\SetCookieHeaders;
 use Componenta\Session\SessionCookieOptions;
 use Componenta\Session\SessionId;
 use Psr\Http\Message\ResponseInterface;
@@ -27,60 +29,28 @@ final class SessionCookieManager implements SessionCookieManagerInterface
         SessionId $id,
         SessionCookieOptions $options,
     ): ResponseInterface {
-        $cookie = $this->buildCookie($options->name, $id->value, $options);
+        $definition = $options->toCookieDefinition();
+        $cookie = match ($options->lifetime) {
+            null => $definition->create($id->value),
+            0 => $definition->create($id->value, expiresAt: time(), maxAge: 0),
+            default => $definition->createForLifetime($id->value, $options->lifetime, time()),
+        };
 
-        return $response->withAddedHeader('Set-Cookie', $cookie);
+        return $this->replaceCookie($response, $cookie);
     }
 
     public function clear(
         ResponseInterface $response,
         SessionCookieOptions $options,
     ): ResponseInterface {
-        $expiredOptions = new SessionCookieOptions(
-            name: $options->name,
-            path: $options->path,
-            domain: $options->domain,
-            secure: $options->secure,
-            httpOnly: $options->httpOnly,
-            sameSite: $options->sameSite,
-            lifetime: -3600,
-        );
-
-        $cookie = $this->buildCookie($options->name, '', $expiredOptions);
-
-        return $response->withAddedHeader('Set-Cookie', $cookie);
+        return $this->replaceCookie($response, $options->toCookieDefinition()->expire());
     }
 
-    private function buildCookie(string $name, string $value, SessionCookieOptions $options): string
+    private function replaceCookie(ResponseInterface $response, Cookie $cookie): ResponseInterface
     {
-        $parts = [
-            sprintf('%s=%s', urlencode($name), urlencode($value)),
-        ];
-
-        if ($options->lifetime !== null) {
-            $expires = time() + $options->lifetime;
-            $parts[] = sprintf('Expires=%s', gmdate('D, d M Y H:i:s T', $expires));
-            $parts[] = sprintf('Max-Age=%d', $options->lifetime);
-        }
-
-        if ($options->path !== '') {
-            $parts[] = sprintf('Path=%s', $options->path);
-        }
-
-        if ($options->domain !== '') {
-            $parts[] = sprintf('Entity=%s', $options->domain);
-        }
-
-        if ($options->secure) {
-            $parts[] = 'Secure';
-        }
-
-        if ($options->httpOnly) {
-            $parts[] = 'HttpOnly';
-        }
-
-        $parts[] = sprintf('SameSite=%s', $options->sameSite->value);
-
-        return implode('; ', $parts);
+        return $response->withHeader(
+            'Set-Cookie',
+            SetCookieHeaders::replace($response->getHeader('Set-Cookie'), $cookie),
+        );
     }
 }

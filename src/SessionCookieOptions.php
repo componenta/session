@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace Componenta\Session;
 
+use Componenta\Http\Cookie\CookieDefinition;
+use Componenta\Http\Cookie\SameSite as CookieSameSite;
+use InvalidArgumentException;
+
 readonly class SessionCookieOptions
 {
     /**
      * @param non-empty-string $name Cookie name
-     * @param int<0, max>|null $lifetime Null = session cookie (expires when browser closes)
+     * @param int<0, max>|null $lifetime Null = session cookie; zero = immediate expiry.
      */
     public function __construct(
         public string $name = 'Componenta_SESSID',
@@ -18,5 +22,23 @@ readonly class SessionCookieOptions
         public bool $httpOnly = true,
         public SameSite $sameSite = SameSite::Lax,
         public ?int $lifetime = null,
-    ) {}
+    ) {
+        if ($lifetime !== null && $lifetime < 0) {
+            throw new InvalidArgumentException('Session cookie lifetime must be non-negative.');
+        }
+
+        $this->toCookieDefinition();
+    }
+
+    final public function toCookieDefinition(): CookieDefinition
+    {
+        return new CookieDefinition(
+            name: $this->name,
+            path: $this->path === '' ? null : $this->path,
+            domain: $this->domain === '' ? null : $this->domain,
+            secure: $this->secure,
+            httpOnly: $this->httpOnly,
+            sameSite: CookieSameSite::from($this->sameSite->value),
+        );
+    }
 }
