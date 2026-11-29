@@ -47,6 +47,17 @@ final class FileSessionStorageSecurityTest extends TestCase
         self::assertSame([], glob($this->directory . '/sess_*') ?: []);
     }
 
+    public function testExpiredFileCannotBeReadOrRestoredBeforeGarbageCollection(): void
+    {
+        $storage = new FileSessionStorage($this->directory);
+        $id = new SessionId('abc');
+        $storage->write($id, 'data', 60);
+        touch($this->directory . '/sess_abc', time() - 1);
+        self::assertNull($storage->read($id));
+        self::assertFalse($storage->exists($id));
+        self::assertSame(1, $storage->gc(60));
+    }
+
     public function testRejectsPathLikePrefix(): void
     {
         $this->expectException(\InvalidArgumentException::class);

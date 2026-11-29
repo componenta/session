@@ -19,7 +19,7 @@ final class ArraySessionStorage implements SessionStorageInterface
 
         $session = $this->sessions[$id->value];
 
-        if ($session['expires'] < time()) {
+        if ($session['expires'] <= time()) {
             unset($this->sessions[$id->value]);
             return null;
         }
@@ -29,9 +29,13 @@ final class ArraySessionStorage implements SessionStorageInterface
 
     public function write(SessionId $id, string $data, int $ttl): void
     {
+        $now = time();
+        if ($ttl < 1 || $ttl > PHP_INT_MAX - $now) {
+            throw new \InvalidArgumentException('Session TTL is outside the supported range.');
+        }
         $this->sessions[$id->value] = [
             'data' => $data,
-            'expires' => time() + $ttl,
+            'expires' => $now + $ttl,
         ];
     }
 
@@ -46,7 +50,7 @@ final class ArraySessionStorage implements SessionStorageInterface
             return false;
         }
 
-        if ($this->sessions[$id->value]['expires'] < time()) {
+        if ($this->sessions[$id->value]['expires'] <= time()) {
             unset($this->sessions[$id->value]);
             return false;
         }
@@ -60,7 +64,7 @@ final class ArraySessionStorage implements SessionStorageInterface
         $now = time();
 
         foreach ($this->sessions as $key => $session) {
-            if ($session['expires'] < $now) {
+            if ($session['expires'] <= $now) {
                 unset($this->sessions[$key]);
                 $count++;
             }

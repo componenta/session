@@ -12,7 +12,7 @@ interface SessionStorageInterface
     /**
      * Reads raw session data.
      *
-     * @return string|null Raw data or null if session doesn't exist
+     * @return string|null Raw data or null if the session is absent or expired (according to the storage's TTL policy)
      *
      * @throws StorageException When read operation fails
      */

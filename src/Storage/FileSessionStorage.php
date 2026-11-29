@@ -27,7 +27,7 @@ final readonly class FileSessionStorage implements SessionStorageInterface
     {
         $path = $this->getPath($id);
 
-        if (is_link($path) || !is_file($path)) {
+        if (!$this->isLive($path)) {
             return null;
         }
 
@@ -44,12 +44,19 @@ final readonly class FileSessionStorage implements SessionStorageInterface
     {
         $path = $this->getPath($id);
 
+        $now = time();
+        if ($ttl < 1 || $ttl > PHP_INT_MAX - $now) {
+            throw new \InvalidArgumentException('Session TTL is outside the supported range.');
+        }
         if (is_link($path) || (file_exists($path) && !is_file($path))
             || file_put_contents($path, $data, LOCK_EX) === false) {
             throw StorageException::writeFailed($id);
         }
 
-        touch($path, time() + $ttl);
+        if (!touch($path, $now + $ttl)) {
+            throw StorageException::writeFailed($id);
+        }
+        clearstatcache(true, $path);
     }
 
     public function destroy(SessionId $id): void
@@ -65,13 +72,7 @@ final readonly class FileSessionStorage implements SessionStorageInterface
     {
         $path = $this->getPath($id);
 
-        if (is_link($path) || !is_file($path)) {
-            return false;
-        }
-
-        $mtime = filemtime($path);
-
-        return $mtime !== false && $mtime > time();
+        return $this->isLive($path);
     }
 
     public function gc(int $maxLifetime): int
@@ -80,14 +81,14 @@ final readonly class FileSessionStorage implements SessionStorageInterface
         $now = time();
         $pattern = $this->savePath . DIRECTORY_SEPARATOR . $this->prefix . '*';
 
-        foreach (glob($pattern) as $file) {
+        foreach (glob($pattern) ?: [] as $file) {
             if (is_link($file) || !is_file($file)) {
                 continue;
             }
 
             $mtime = filemtime($file);
 
-            if ($mtime !== false && $mtime < $now) {
+            if ($mtime !== false && $mtime <= $now) {
                 if (unlink($file)) {
                     $count++;
                 }
@@ -95,6 +96,18 @@ final readonly class FileSessionStorage implements SessionStorageInterface
         }
 
         return $count;
+    }
+
+    private function isLive(string $path): bool
+    {
+        clearstatcache(true, $path);
+        if (is_link($path) || !is_file($path)) {
+            return false;
+        }
+
+        $mtime = filemtime($path);
+
+        return $mtime !== false && $mtime > time();
     }
 
     private function getPath(SessionId $id): string
