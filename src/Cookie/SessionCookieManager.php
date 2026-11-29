@@ -7,6 +7,7 @@ namespace Componenta\Session\Cookie;
 use Componenta\Http\Cookie\CookieHeaderLimits;
 use Componenta\Http\Cookie\Psr7\RequestCookies;
 use Componenta\Http\Cookie\Psr7\ResponseCookies;
+use Componenta\Http\Cookie\Psr7\ServerRequestCookies;
 use Componenta\Session\SessionCookieOptions;
 use Componenta\Session\SessionId;
 use Psr\Http\Message\ResponseInterface;
@@ -31,7 +32,7 @@ final class SessionCookieManager implements SessionCookieManagerInterface
                 $pair = RequestCookies::get($request, $cookieName, $this->limits);
                 $value = $pair === null ? null : urldecode($pair->value);
             } else {
-                $value = RequestCookies::readValue($request, $cookieName, $this->limits);
+                $value = ServerRequestCookies::get($request, $cookieName, $this->limits);
             }
         } catch (\InvalidArgumentException) {
             return null;
