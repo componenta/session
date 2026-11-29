@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <phpunit bootstrap="vendor/autoload.php" colors="true"
          failOnWarning="true" failOnRisky="true" failOnDeprecation="true"
+         failOnNotice="true" failOnPhpunitNotice="true" failOnPhpunitDeprecation="true"
+         displayDetailsOnPhpunitNotices="true" displayDetailsOnTestsThatTriggerNotices="true"
          cacheDirectory=".phpunit.cache">
     <testsuites>
         <testsuite name="Session">

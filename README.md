@@ -64,7 +64,9 @@ payload or protect against an attacker who can alter the private store.
 Use trusted storage and appropriate filesystem access controls.
 
 NativeSessionHandler is a standalone bridge for handlers supporting direct
-open/read/write/close operations; each call closes the handler. It is not a
+open/read/write/close operations; each call closes the handler. A failed close
+makes the adapter unusable; a write may already have taken effect, so do not
+blindly retry it. It is not a
 SessionStorageInterface implementation and provides neither per-record TTL
 nor revision guarantees. Its write method takes ID and data only. Use a
 versioned adapter or PHP's native session module when those facilities are

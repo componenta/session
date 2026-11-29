@@ -14,6 +14,7 @@ use Componenta\Session\SessionId;
 final class NativeSessionHandler
 {
     private bool $busy = false;
+    private bool $unusable = false;
 
     public function __construct(
         private readonly \SessionHandlerInterface $handler,
@@ -75,6 +76,9 @@ final class NativeSessionHandler
      */
     private function usingHandler(\Closure $operation): mixed
     {
+        if ($this->unusable) {
+            throw new StorageException('Native session handler cannot be reused after a failed close.');
+        }
         if ($this->busy) {
             throw new StorageException('Native session handler is already in use.');
         }
@@ -95,6 +99,7 @@ final class NativeSessionHandler
                         throw new StorageException('Failed to close native session handler.');
                     }
                 } catch (\Throwable $cleanup) {
+                    $this->unusable = true;
                     if ($failure !== null) {
                         throw new StorageException('Native session operation and close both failed.', previous: $failure);
                     }
