@@ -156,6 +156,13 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         $count = 0;
         foreach ($entries as $_) {
             $name = $entries->getFilename();
+            if (preg_match('/\A!componenta-session-tmp-([a-f0-9]{2})\z/D', $name, $matches) === 1) {
+                // A live publisher owns this stripe exclusively. Once the
+                // lock is acquired, any remaining staging file is abandoned.
+                $path = $this->savePath . DIRECTORY_SEPARATOR . $name;
+                $this->lockedStripes([$matches[1]], LOCK_EX, fn () => $this->delete($path));
+                continue;
+            }
             if (!str_starts_with($name, $this->prefix)) {
                 continue;
             }
@@ -235,7 +242,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         $this->assertWritableDestination($path);
         $revision = RandomToken::generateHex(16);
         // One reserved temporary name per lock stripe, never per client ID.
-        // A later write can clean a temporary file left by a crashed process.
+        // A later write or GC can clean a file left by a crashed process.
         $temporary = $this->savePath . DIRECTORY_SEPARATOR . '!componenta-session-tmp-' . $this->stripe($path);
         $this->delete($temporary);
         $created = false;
@@ -293,7 +300,19 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
      */
     private function locked(array $paths, int $mode, \Closure $operation): mixed
     {
-        $stripes = array_unique(array_map($this->stripe(...), $paths));
+        return $this->lockedStripes(array_map($this->stripe(...), $paths), $mode, $operation);
+    }
+
+    /**
+     * @template T
+     * @param list<string> $stripes
+     * @param 1|2 $mode
+     * @param \Closure(): T $operation
+     * @return T
+     */
+    private function lockedStripes(array $stripes, int $mode, \Closure $operation): mixed
+    {
+        $stripes = array_unique($stripes);
         sort($stripes, SORT_STRING);
         $handles = [];
         try {

@@ -79,4 +79,23 @@ final class FileSessionStorageSecurityTest extends TestCase
             chmod($this->directory, 0700);
         }
     }
+
+    public function testGcRemovesAbandonedStagingFilesWithoutDeletingLiveRecordsOrLocks(): void
+    {
+        $storage = new FileSessionStorage($this->directory);
+        $id = new SessionId('abc');
+        $storage->write($id, 'live', 300);
+        $recordName = 'sess_~' . hash('sha256', $id->value);
+        $stripe = substr(hash('sha256', $recordName), 0, 2);
+        $lock = $this->directory . '/!componenta-session-lock-' . $stripe;
+        $temporary = $this->directory . '/!componenta-session-tmp-' . $stripe;
+        $unrelated = $this->directory . '/!componenta-session-tmp-other';
+        file_put_contents($temporary, 'abandoned payload');
+        file_put_contents($unrelated, 'unrelated');
+        self::assertSame(0, $storage->gc(60));
+        self::assertFileDoesNotExist($temporary);
+        self::assertFileExists($lock);
+        self::assertFileExists($unrelated);
+        self::assertSame('live', $storage->read($id));
+    }
 }

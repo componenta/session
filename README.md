@@ -54,7 +54,8 @@ Rotation is synchronized, but not a power-loss-atomic two-file transaction.
 All processes must use the same format and a private local filesystem. On POSIX,
 the directory must have no group or other permission bits; use 0700. On Windows,
 configure private ACLs externally. Do not
-remove lock files while workers are active. Both built-in backends default to
+remove lock files while workers are active. GC cleans abandoned staging files
+under their original stripe lock without counting them as expired records. Both built-in backends default to
 a 1 MiB payload limit (maxPayloadBytes).
 
 File names use SHA-256 of the ID rather than the raw bearer credential.
