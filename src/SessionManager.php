@@ -45,6 +45,9 @@ final class SessionManager implements SessionManagerInterface
             }
 
             $now = $this->clock->now();
+            if ($session->metadata->lastUsedAt->getTimestamp() > $now->getTimestamp()) {
+                throw SessionException::startFailed('Stored session timestamps exceed the current time.');
+            }
             if ($this->remainingLifetime($session, $now) > 0
                 && $this->remainingSince($session->metadata->lastUsedAt->getTimestamp(), $this->config->ttl, $now->getTimestamp()) > 0) {
                 $session->metadata->touch($now);
@@ -257,7 +260,10 @@ final class SessionManager implements SessionManagerInterface
     {
         try {
             $metadata = $session->metadata->toArray();
-            $metadata['last_used_at'] = max($metadata['last_used_at'], $now->getTimestamp());
+            if ($metadata['last_used_at'] > $now->getTimestamp()) {
+                throw new \UnexpectedValueException('Session activity exceeds the current time.');
+            }
+            $metadata['last_used_at'] = $now->getTimestamp();
             return $this->serializer->serialize([
                 self::METADATA_KEY => $metadata,
                 self::DATA_KEY => $session->data->toArray(),

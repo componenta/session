@@ -44,7 +44,9 @@ composer require componenta/session
 Configure idle lifetime (ttl, 3600 seconds by default), absoluteLifetime
 (86400 seconds by default), gcMaxLifetime and gcProbability for the application's
 risk model. Both idle and absolute limits are enforced when resuming a session.
-Use a shared PSR-20 clock for deterministic expiry. Conditional writes and rotation accept an absolute Unix expiration timestamp
+Use a shared PSR-20 clock for deterministic expiry. Stored or locally changed
+activity timestamps in the future are rejected; a backwards wall-clock
+adjustment can temporarily make a session unusable. Synchronize worker clocks. Conditional writes and rotation accept an absolute Unix expiration timestamp
 in seconds; the deadline is not recalculated after acquiring storage locks.
 The low-level unconditional write retains a relative TTL in seconds.
 A conflict is reported as

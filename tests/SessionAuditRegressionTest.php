@@ -153,4 +153,58 @@ final class SessionAuditRegressionTest extends TestCase
         $clock->advance('+15 seconds');
         self::assertTrue($session->id->equals($manager->start($session->id)->id));
     }
+
+    public function testStoredFutureTimestampsAreNotAcceptedAsAValidSession(): void
+    {
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $storage = new ArraySessionStorage($clock);
+        $manager = new SessionManager($storage, clock: $clock);
+        $serializer = new JsonSerializer();
+        $now = $clock->now()->getTimestamp();
+
+        foreach ([[$now + 10, $now + 10], [$now - 10, $now + 10]] as [$created, $lastUsed]) {
+            $id = new SessionId('future');
+            $payload = $serializer->serialize([
+                '_meta' => ['created_at' => $created, 'last_used_at' => $lastUsed],
+                '_data' => ['_attributes' => ['user' => 'existing'], '_flash' => []],
+            ]);
+            $storage->write($id, $payload, 60);
+            $revision = $storage->readVersioned($id)?->revision;
+            try {
+                $manager->start($id);
+                self::fail('Future session timestamps were accepted.');
+            } catch (SessionException $error) {
+                self::assertStringContainsString('current time', $error->getMessage());
+                self::assertSame($revision, $storage->readVersioned($id)?->revision);
+                self::assertSame($payload, $storage->read($id));
+            }
+        }
+    }
+
+    public function testFutureActivityCannotBeCommittedOrRotated(): void
+    {
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $storage = new ArraySessionStorage($clock);
+        $manager = new SessionManager($storage, clock: $clock);
+        $session = $manager->start();
+        $manager->save($session);
+        $id = $session->id;
+        $before = $storage->readVersioned($id);
+        $session->metadata->touch($clock->now()->modify('+10 seconds'));
+        foreach ([
+            fn () => $manager->save($session),
+            fn () => $manager->regenerate($session),
+        ] as $operation) {
+            try {
+                $operation();
+                self::fail('Future session activity was committed.');
+            } catch (SessionException $error) {
+                self::assertInstanceOf(\UnexpectedValueException::class, $error->getPrevious());
+                self::assertSame($before?->revision, $storage->readVersioned($id)?->revision);
+                self::assertSame($before?->data, $storage->read($id));
+                self::assertSame($id, $session->id);
+                self::assertCount(1, $storage->all());
+            }
+        }
+    }
 }
