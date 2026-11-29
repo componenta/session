@@ -97,13 +97,13 @@ final readonly class PhpSerializer implements SessionSerializerInterface
                     $pending[] = [$value, $depth + 1];
                     continue;
                 }
-                if (!is_object($value) || $objects->contains($value)) {
+                if (!is_object($value) || $objects->offsetExists($value)) {
                     continue;
                 }
                 if ($value instanceof \__PHP_Incomplete_Class || !$this->allows($value::class)) {
                     throw new \UnexpectedValueException('Objects of this class are not allowed in session data.');
                 }
-                $objects->attach($value);
+                $objects->offsetSet($value, null);
                 $pending[] = [(array) $value, $depth + 1];
             }
         }
