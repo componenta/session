@@ -152,4 +152,29 @@ final class FileSessionStorageSecurityTest extends TestCase
         self::assertFalse($storage->exists($old));
         self::assertSame('rotated', $storage->read($new));
     }
+
+    public function testRejectsUppercasePrefixOnEveryFilesystem(): void
+    {
+        // Case variants can denote the same record but yield different
+        // lock stripes on case-insensitive filesystems.
+        $this->expectException(\InvalidArgumentException::class);
+        new FileSessionStorage($this->directory, 'SESS_');
+    }
+
+    public function testDistinctPrefixesIsolateRecordsAndGarbageCollection(): void
+    {
+        $clock = new \Componenta\Clock\FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $first = new FileSessionStorage($this->directory, 'first_', $clock);
+        $second = new FileSessionStorage($this->directory, 'second_', $clock);
+        $id = new SessionId('same-id');
+
+        $first->write($id, 'first', 1);
+        $second->write($id, 'second', 1);
+        self::assertSame('first', $first->read($id));
+        self::assertSame('second', $second->read($id));
+        $clock->advance('+1 second');
+        self::assertSame(1, $first->gc(60));
+        self::assertFileExists($this->directory . '/second_~' . hash('sha256', $id->value));
+        self::assertSame(1, $second->gc(60));
+    }
 }

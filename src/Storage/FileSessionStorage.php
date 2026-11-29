@@ -37,8 +37,8 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         if ($maxPayloadBytes < 1 || $maxPayloadBytes > PHP_INT_MAX - self::MAX_OVERHEAD) {
             throw new \InvalidArgumentException('Session payload limit is outside the supported range.');
         }
-        if (preg_match('/\A[A-Za-z0-9_-]{1,64}\z/D', $prefix) !== 1) {
-            throw new \InvalidArgumentException('Invalid session file prefix.');
+        if (preg_match('/\A[a-z0-9_-]{1,64}\z/D', $prefix) !== 1) {
+            throw new \InvalidArgumentException('Session file prefix must contain 1 to 64 lowercase ASCII letters, digits, underscores or hyphens.');
         }
         if ($savePath === '' || str_contains($savePath, "\0") || str_contains($savePath, '://')) {
             throw new \InvalidArgumentException('Expected a local session directory.');

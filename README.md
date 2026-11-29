@@ -66,6 +66,10 @@ remove lock files while workers are active. GC cleans abandoned staging files
 under their original stripe lock without counting them as expired records. Both built-in backends default to
 a 1 MiB payload limit (maxPayloadBytes).
 
+File prefixes must use 1–64 lowercase ASCII letters, digits, underscores or
+hyphens. This avoids case aliases on case-insensitive filesystems that would
+otherwise share a data file while using different locks. Migrate custom
+uppercase prefixes offline before upgrading.
 File names use SHA-256 of the ID rather than the raw bearer credential.
 This limits disclosure from directory listings; it does not encrypt the
 payload or protect against an attacker who can alter the private store.
