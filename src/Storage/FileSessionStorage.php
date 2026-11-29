@@ -138,7 +138,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         // This backend stores absolute expiry in mtime; maxLifetime is a
         // native-handler fallback, not a second TTL for already dated records.
         try {
-            $entries = new \FilesystemIterator($this->savePath, \FilesystemIterator::SKIP_DOTS);
+            $entries = new \FilesystemIterator($this->savePath, \FilesystemIterator::SKIP_DOTS | \FilesystemIterator::CURRENT_AS_FILEINFO);
         } catch (\UnexpectedValueException $failure) {
             throw StorageException::gcFailed($failure);
         }
