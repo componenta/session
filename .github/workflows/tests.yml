@@ -14,6 +14,7 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         php: ['8.4', '8.5']
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
@@ -32,3 +33,18 @@ jobs:
         run: composer analyse
       - if: runner.os == 'Linux' && matrix.php == '8.5'
         run: python3 tools/verify-contract-mutants.py
+      - if: runner.os == 'Linux' && matrix.php == '8.5'
+        name: Compare session performance on one runner
+        shell: bash
+        env:
+          XDEBUG_MODE: 'off'
+        run: |
+          set -euo pipefail
+          baseline=$(mktemp -d)
+          trap 'rm -rf "$baseline"' EXIT
+          git fetch --no-tags --depth=1 origin 2d8b5eee3aea557e7b26b94fdf3b2dd4b6e3159c
+          git archive FETCH_HEAD src | tar -x -C "$baseline"
+          SESSION_BENCH_LABEL=baseline-1 php -d opcache.enable_cli=0 benchmarks/session.php "$baseline/src"
+          SESSION_BENCH_LABEL=candidate-1 php -d opcache.enable_cli=0 benchmarks/session.php
+          SESSION_BENCH_LABEL=candidate-2 php -d opcache.enable_cli=0 benchmarks/session.php
+          SESSION_BENCH_LABEL=baseline-2 php -d opcache.enable_cli=0 benchmarks/session.php "$baseline/src"
