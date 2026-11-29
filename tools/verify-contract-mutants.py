@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Targeted contract mutations; this is not a whole-project mutation score."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+MUTANTS = json.loads("[[\"json-depth-decoder\",\"src/Serializer/JsonSerializer.php\",\"$this->maxDepth + 1, JSON_THROW_ON_ERROR\",\"$this->maxDepth, JSON_THROW_ON_ERROR\"],[\"json-output-limit\",\"src/Serializer/JsonSerializer.php\",\"            $this->assertSize($encoded);\",\"            // mutation: no encoded-size check\"],[\"json-input-limit\",\"src/Serializer/JsonSerializer.php\",\"            $this->assertSize($data);\",\"            // mutation: no incoming-size check\"],[\"array-cas-revision\",\"src/Storage/ArraySessionStorage.php\",\"$this->readVersioned($id)?->revision !== $expectedRevision\",\"false\"],[\"array-cas-deadline\",\"src/Storage/ArraySessionStorage.php\",\"if ($this->readVersioned($id)?->revision !== $expectedRevision\\n            || $expiresAt <= $this->clock->now()->getTimestamp())\",\"if ($this->readVersioned($id)?->revision !== $expectedRevision)\"],[\"array-rotation-invalidation\",\"src/Storage/ArraySessionStorage.php\",\"        $this->destroy($oldId);\",\"        // mutation: old credential remains valid\"],[\"file-cas-revision\",\"src/Storage/FileSessionStorage.php\",\"$this->readRecord($path)?->revision !== $expectedRevision\",\"false\"],[\"file-cas-deadline\",\"src/Storage/FileSessionStorage.php\",\"if ($this->readRecord($path)?->revision !== $expectedRevision\\n                || $expiresAt <= $this->clock->now()->getTimestamp())\",\"if ($this->readRecord($path)?->revision !== $expectedRevision)\"],[\"file-rotation-invalidation\",\"src/Storage/FileSessionStorage.php\",\"                $this->delete($old);\",\"                // mutation: old credential remains valid\"],[\"file-payload-bound\",\"src/Storage/FileSessionStorage.php\",\"if (strlen($data) > $this->maxPayloadBytes)\",\"if (false)\"],[\"manager-id-adoption\",\"src/SessionManager.php\",\"($excluded === null || !$excluded->equals($id)) && !$this->storage->exists($id)\",\"!$this->storage->exists($id)\"],[\"manager-reentrant-revoke\",\"src/SessionManager.php\",\"$session !== $owner && $state['id']->equals($id) && isset($this->busy[$session])\",\"false\"],[\"manager-absolute-cap\",\"src/SessionManager.php\",\"$expiresAt = min($absolute, $idle);\",\"$expiresAt = $idle;\"],[\"response-reserved-name\",\"src/Middleware/SessionMiddleware.php\",\"        $this->cookieManager->assertUnstaged($response, $this->cookieOptions);\",\"        // mutation: allow downstream cookie\"],[\"response-cache-policy\",\"src/Middleware/SessionMiddleware.php\",\"->withHeader('Cache-Control', 'no-store, private')\",\"\"],[\"flash-consumption\",\"src/SessionData.php\",\"unset($this->flashCurrent[$type], $this->flashNew[$type]);\",\"unset($this->flashCurrent[$type]);\"],[\"flash-order\",\"src/SessionData.php\",\"array_merge($messages, $this->flashNew[$type] ?? [])\",\"array_merge($this->flashNew[$type] ?? [], $messages)\"],[\"null-attribute-presence\",\"src/SessionData.php\",\"return array_key_exists($key, $this->attributes);\",\"return isset($this->attributes[$key]);\"]]")
+
+
+def run_suite():
+    with tempfile.TemporaryDirectory() as tmp:
+        report = Path(tmp) / "junit.xml"
+        process = subprocess.run(
+            ["php", "-d", "opcache.enable_cli=0", "vendor/bin/phpunit",
+             "--do-not-cache-result", "--log-junit", str(report)],
+            cwd=ROOT, env={**os.environ, "XDEBUG_MODE": "off"},
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, timeout=120,
+        )
+        if not report.is_file():
+            raise RuntimeError("No JUnit report:\n" + process.stdout[-4000:])
+        cases = list(ET.parse(report).iter("testcase"))
+        executed = {(c.get("classname"), c.get("name")) for c in cases
+                    if c.find("skipped") is None}
+        failures = [c for c in cases if c.find("failure") is not None or c.find("error") is not None]
+        if not executed or len(executed) != sum(c.find("skipped") is None for c in cases):
+            raise RuntimeError("Empty or nonunique test report")
+        return process, executed, failures
+
+
+def main():
+    baseline, expected, failures = run_suite()
+    if baseline.returncode != 0 or failures:
+        raise RuntimeError("Baseline failed:\n" + baseline.stdout[-4000:])
+
+    killed = []
+    survived = []
+    for name, relative, before, after in MUTANTS:
+        path = ROOT / relative
+        original = path.read_bytes()
+        old, new = before.encode(), after.encode()
+        if original.count(old) != 1:
+            raise RuntimeError("Mutation anchor changed: " + name)
+        try:
+            path.write_bytes(original.replace(old, new, 1))
+            syntax = subprocess.run(["php", "-l", str(path)], capture_output=True, text=True)
+            if syntax.returncode != 0:
+                raise RuntimeError("Invalid mutant: " + name)
+            result, executed, failed = run_suite()
+            if executed != expected:
+                raise RuntimeError("Mutant changed executed test set: " + name)
+            if result.returncode == 0 and not failed:
+                survived.append(name)
+                print("SURVIVED " + name, flush=True)
+            elif result.returncode in (1, 2) and failed:
+                killed.append(name)
+                print("KILLED " + name + " by " + str(failed[0].get("name")), flush=True)
+            else:
+                raise RuntimeError("Inconclusive mutant " + name + ":\n" + result.stdout[-4000:])
+        finally:
+            path.write_bytes(original)
+
+    print(f"Contract mutants: {len(killed)}/{len(MUTANTS)} killed; {len(survived)} survived")
+    return int(bool(survived))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
