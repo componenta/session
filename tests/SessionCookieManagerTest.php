@@ -91,6 +91,22 @@ final class SessionCookieManagerTest extends TestCase
         yield ['sid', '/', '', true, SameSite::Lax, -1];
     }
 
+    public function testBoundsSessionIdentifiersAndSupportsExplicitLegacyMigration(): void
+    {
+        $manager = new SessionCookieManager(maxIdBytes: 4);
+        $request = (new ServerRequest('GET', '/'))->withHeader('Cookie', 'sid=a+b');
+        self::assertSame('a+b', $manager->read($request, 'sid')?->value);
+        $legacy = new SessionCookieManager(legacyFormEncodedValues: true);
+        self::assertSame('a b', $legacy->read($request, 'sid')?->value);
+        self::assertSame('a+b', $legacy->read($request->withHeader('Cookie', 'sid=a%2Bb'), 'sid')?->value);
+        self::assertNull($manager->read($request->withHeader('Cookie', 'sid=12345'), 'sid'));
+        self::assertSame('a+b', $legacy->read(
+            (new ServerRequest('GET', '/'))->withCookieParams(['sid' => 'a+b']), 'sid'
+        )?->value);
+        $this->expectException(InvalidArgumentException::class);
+        $manager->write(new Response(), new SessionId('12345'), new SessionCookieOptions(name: 'sid'));
+    }
+
     public function testReadsRawCookieOnceAndRejectsDuplicateFields(): void
     {
         $manager = new SessionCookieManager();

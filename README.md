@@ -103,3 +103,9 @@ Use JSON only for data that can be represented safely as JSON arrays/scalars.
 ## Configuration
 
 `SessionConfig` controls TTL and garbage-collection settings. Storage implementations may use these values differently, but the manager always passes TTL on save and `gcMaxLifetime` on cleanup.
+
+## Cookie and storage migration
+
+Incoming Cookie fields take precedence over parsed parameters; duplicate names and malformed fields are rejected. The session-cookie manager defaults to aggregate wire limits of 16 KiB, 256 pairs and 32 fields, and 512 decoded bytes per identifier (configurable). Values are percent-decoded once, never decoded again from a parsed map. For a transition from the old form-encoded custom IDs, explicitly use `new SessionCookieManager(legacyFormEncodedValues: true)`; new writes always use percent encoding. Standard lowercase hex IDs are unaffected.
+
+Unknown or expired session IDs no longer create sessions with a client-supplied identifier. File storage keeps existing safe lower-case IDs (up to 128 bytes); other opaque IDs use a disjoint bounded SHA-256 key. Legacy files for nonstandard IDs must be migrated securely or sessions reissued. The storage directory must be private to the application. File and array reads reject expired entries without relying on garbage collection; the native-handler adapter delegates expiry policy to its backend.
