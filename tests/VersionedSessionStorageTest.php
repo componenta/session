@@ -94,11 +94,11 @@ final class VersionedSessionStorageTest extends TestCase
         self::assertSame('new', $storage->read($id));
     }
 
-    public function testFileStorageReadsAndMigratesLegacyPayload(): void
+    public function testFileStorageReadsAndMigratesLegacyPayloadAtHashedPath(): void
     {
         $clock = new FrozenClock('2030-01-01', 'UTC');
         $storage = new FileSessionStorage($this->directory, clock: $clock);
-        $path = $this->directory . '/sess_abc';
+        $path = $this->directory . '/sess_~' . hash('sha256', 'abc');
         file_put_contents($path, 'legacy payload');
         touch($path, $clock->now()->getTimestamp() + 60);
         $id = new SessionId('abc');

@@ -73,4 +73,13 @@ final class SessionIdTest extends TestCase
         $this->expectException(InvalidArgumentException::class);
         new SessionIdGenerator(SessionIdGenerator::MAX_BYTES + 1);
     }
+
+    public function testSerializedIdentifierRoundTripsAndKeepsInvariant(): void
+    {
+        $id = new SessionId('opaque');
+        self::assertTrue($id->equals(unserialize(serialize($id))));
+        $this->expectException(InvalidSessionIdException::class);
+        $class = SessionId::class;
+        unserialize(sprintf('O:%d:"%s":1:{s:5:"value";s:0:"";}', strlen($class), $class));
+    }
 }

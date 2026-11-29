@@ -149,7 +149,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
                 continue;
             }
             $key = substr($name, strlen($this->prefix));
-            if (preg_match('/\A(?:[a-z0-9_-]{1,128}|~[a-f0-9]{64})\z/D', $key) !== 1) {
+            if (preg_match('/\A~[a-f0-9]{64}\z/D', $key) !== 1) {
                 continue;
             }
             $path = $this->savePath . DIRECTORY_SEPARATOR . $name;
@@ -337,9 +337,8 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
 
     private function getPath(SessionId $id): string
     {
-        $key = preg_match('/\A[a-z0-9_-]{1,128}\z/D', $id->value) === 1
-            ? $id->value
-            : '~' . hash('sha256', $id->value);
+        // A directory listing must not disclose a bearer session identifier.
+        $key = '~' . hash('sha256', $id->value);
         return $this->savePath . DIRECTORY_SEPARATOR . $this->prefix . $key;
     }
 }

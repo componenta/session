@@ -6,13 +6,19 @@ namespace Componenta\Session;
 
 use Componenta\Session\Exception\InvalidSessionIdException;
 
-readonly class SessionId implements \Stringable
+final readonly class SessionId implements \Stringable
 {
     public const int MAX_BYTES = 4096;
 
     private(set) string $value;
 
     public function __construct(#[\SensitiveParameter] string $value)
+    {
+        self::assertValid($value);
+        $this->value = $value;
+    }
+
+    private static function assertValid(#[\SensitiveParameter] string $value): void
     {
         if ($value === '') {
             throw InvalidSessionIdException::empty();
@@ -21,7 +27,6 @@ readonly class SessionId implements \Stringable
             throw InvalidSessionIdException::invalidFormat($value);
         }
 
-        $this->value = $value;
     }
 
     public function equals(self $other): bool
@@ -32,6 +37,22 @@ readonly class SessionId implements \Stringable
     public function __toString(): string
     {
         return $this->value;
+    }
+
+    /** @return array{value: string} */
+    public function __serialize(): array
+    {
+        return ['value' => $this->value];
+    }
+
+    /** @param array<array-key, mixed> $data */
+    public function __unserialize(#[\SensitiveParameter] array $data): void
+    {
+        if (count($data) !== 1 || !is_string($data['value'] ?? null)) {
+            throw new InvalidSessionIdException('Invalid serialized session identifier.');
+        }
+        self::assertValid($data['value']);
+        $this->value = $data['value'];
     }
 
     public function __debugInfo(): array

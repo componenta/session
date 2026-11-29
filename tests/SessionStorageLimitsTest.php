@@ -66,7 +66,7 @@ final class SessionStorageLimitsTest extends TestCase
     {
         $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
         $storage = new FileSessionStorage($this->directory, clock: $clock, maxPayloadBytes: 4);
-        $path = $this->directory . '/sess_old';
+        $path = $this->directory . '/sess_~' . hash('sha256', 'old');
         file_put_contents($path, '12345');
         touch($path, $clock->now()->getTimestamp() + 60);
         $this->expectException(StorageException::class);
@@ -80,7 +80,7 @@ final class SessionStorageLimitsTest extends TestCase
         }
         $target = $this->directory . '/target';
         file_put_contents($target, 'unrelated');
-        if (!@symlink($target, $this->directory . '/sess_old')) {
+        if (!@symlink($target, $this->directory . '/sess_~' . hash('sha256', 'old'))) {
             self::markTestSkipped('Symlink unavailable.');
         }
         $this->expectException(StorageException::class);

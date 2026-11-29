@@ -39,7 +39,10 @@ final class FileSessionStorageSecurityTest extends TestCase
             self::assertTrue($storage->exists($id));
         }
         self::assertCount(count($ids), glob($this->directory . '/sess_*') ?: []);
-        self::assertFileExists($this->directory . '/sess_abc');
+        self::assertFileDoesNotExist($this->directory . '/sess_abc');
+        foreach ($ids as $value) {
+            self::assertFileExists($this->directory . '/sess_~' . hash('sha256', $value));
+        }
         foreach ($ids as $i => $value) {
             self::assertSame((string) $i, $storage->read(new SessionId($value)));
             $storage->destroy(new SessionId($value));
@@ -52,7 +55,7 @@ final class FileSessionStorageSecurityTest extends TestCase
         $storage = new FileSessionStorage($this->directory);
         $id = new SessionId('abc');
         $storage->write($id, 'data', 60);
-        touch($this->directory . '/sess_abc', time() - 1);
+        touch($this->directory . '/sess_~' . hash('sha256', 'abc'), time() - 1);
         self::assertNull($storage->read($id));
         self::assertFalse($storage->exists($id));
         self::assertSame(1, $storage->gc(60));
