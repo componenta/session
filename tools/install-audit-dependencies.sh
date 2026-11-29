@@ -20,7 +20,7 @@ file-writer file-writer 00506738bb1bbebcfd0fd9d4ac31cfe55ce628ab 1.0.0
 resource-stream-reader resource-stream-reader f4d885bd7e58967e816959b69d9ff9b874f526b5 1.0.0
 resource-stream-writer resource-stream-writer 1d80b96c2a4f5a1c26d3697252c97e6ff0a3e19e 1.0.0
 random-token random-token 72b05e75471e7aac52d16077455551a61a36af96 1.0.0
-http-cockie http-cookie dbee0c3559e8909f15668b3a253d95fa472af98f 1.0.0
+http-cockie http-cookie be9cdc897595f4448c330d5d31d695e48552d84b 1.0.0
 clock clock 522a039f56e8312160e1e62ed1ae58c6c558bbaf 1.2.0
 config config 4685e71d86500a7b51f4a773bb3022dd787fba7f 4.0.0
 arrayable arrayable 482acfddffa3b1b85e982d1bf4ab6c007d084a8a 1.0.0
