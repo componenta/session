@@ -6,7 +6,6 @@ namespace Componenta\Session\Cookie;
 
 use Componenta\Clock\Clock;
 use Componenta\Http\Cookie\CookieHeaderLimits;
-use Componenta\Http\Cookie\SetCookieHeaders;
 use Componenta\Http\Cookie\Psr7\RequestCookies;
 use Componenta\Http\Cookie\Psr7\ResponseCookies;
 use Componenta\Http\Cookie\Psr7\ServerRequestCookies;
@@ -71,13 +70,7 @@ final class SessionCookieManager implements SessionCookieManagerInterface
 
     public function assertUnstaged(ResponseInterface $response, SessionCookieOptions $options): void
     {
-        $fields = ResponseCookies::all($response);
-        // Use the shared exclusive-scope classifier on a temporary list,
-        // without modifying the actual response or parsing names independently.
-        $probe = SetCookieHeaders::replaceExclusive($fields, $options->toCookieDefinition()->expire());
-        if (count($probe) !== count($fields) + 1) {
-            throw new \InvalidArgumentException('Session cookie is already staged by another response producer.');
-        }
+        ResponseCookies::assertNameAbsent($response, $options->name);
     }
 
     public function clear(
