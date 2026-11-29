@@ -32,7 +32,7 @@ final class SessionManager implements SessionManagerInterface
         $rawData = $this->storage->read($id);
 
         if ($rawData === null) {
-            return new Session($id);
+            return new Session($this->idGenerator->generate());
         }
 
         try {
