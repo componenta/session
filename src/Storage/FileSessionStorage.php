@@ -143,8 +143,8 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
             throw StorageException::gcFailed($failure);
         }
         $count = 0;
-        foreach ($entries as $entry) {
-            $name = $entry->getFilename();
+        foreach ($entries as $_) {
+            $name = $entries->getFilename();
             if (!str_starts_with($name, $this->prefix)) {
                 continue;
             }
