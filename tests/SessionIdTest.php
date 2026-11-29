@@ -33,7 +33,7 @@ final class SessionIdTest extends TestCase
     {
         $default = (new SessionIdGenerator())->generate();
         self::assertTrue(RandomToken::matchesHex($default->value, 32));
-        foreach ([1, 16, 32, 64] as $length) {
+        foreach ([16, 32, 64] as $length) {
             $id = (new SessionIdGenerator($length))->generate();
             self::assertTrue(RandomToken::matchesHex($id->value, $length));
             self::assertSame($length * 2, strlen($id->value));
@@ -44,5 +44,25 @@ final class SessionIdTest extends TestCase
     {
         $this->expectException(InvalidArgumentException::class);
         (new SessionIdGenerator(0))->generate();
+    }
+
+    public function testRejectsControlBytesAndOversizedOpaqueIdentifiers(): void
+    {
+        foreach (["x\0y", "x\r\n", "x\x7f", str_repeat('x', SessionId::MAX_BYTES + 1)] as $value) {
+            try {
+                new SessionId($value);
+                self::fail('Invalid identifier accepted.');
+            } catch (InvalidSessionIdException $error) {
+                self::assertStringNotContainsString($value, $error->getMessage());
+            }
+        }
+        self::assertSame('a+b c', (new SessionId('a+b c'))->value);
+        self::assertSame(str_repeat('a', SessionId::MAX_BYTES), (new SessionId(str_repeat('a', SessionId::MAX_BYTES)))->value);
+    }
+
+    public function testRejectsInsecureGeneratorSize(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        new SessionIdGenerator(15);
     }
 }

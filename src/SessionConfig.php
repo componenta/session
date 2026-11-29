@@ -15,5 +15,12 @@ readonly class SessionConfig
         public int $ttl = 3600,
         public int $gcMaxLifetime = 3600,
         public int $gcProbability = 1,
-    ) {}
+    ) {
+        if ($ttl < 1 || $gcMaxLifetime < 1) {
+            throw new \InvalidArgumentException('Session TTL and GC lifetime must be positive.');
+        }
+        if ($gcProbability < 0 || $gcProbability > 100) {
+            throw new \InvalidArgumentException('Session GC probability must be between 0 and 100.');
+        }
+    }
 }

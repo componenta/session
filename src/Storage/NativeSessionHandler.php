@@ -23,7 +23,10 @@ final class NativeSessionHandler implements SessionStorageInterface
 
         $data = $this->handler->read($id->value);
 
-        if ($data === '' || $data === false) {
+        if ($data === false) {
+            throw StorageException::readFailed($id);
+        }
+        if ($data === '') {
             return null;
         }
 
@@ -32,6 +35,9 @@ final class NativeSessionHandler implements SessionStorageInterface
 
     public function write(SessionId $id, string $data, int $ttl): void
     {
+        if ($ttl < 1) {
+            throw new \InvalidArgumentException('Session TTL must be positive.');
+        }
         $this->ensureOpened();
 
         $result = $this->handler->write($id->value, $data);
@@ -59,6 +65,9 @@ final class NativeSessionHandler implements SessionStorageInterface
 
     public function gc(int $maxLifetime): int
     {
+        if ($maxLifetime < 1) {
+            throw new \InvalidArgumentException('GC lifetime must be positive.');
+        }
         $this->ensureOpened();
 
         $result = $this->handler->gc($maxLifetime);

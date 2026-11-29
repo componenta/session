@@ -11,8 +11,8 @@ class InvalidSessionIdException extends \InvalidArgumentException implements Ses
         return new self('Session ID cannot be empty');
     }
 
-    public static function invalidFormat(string $id): self
+    public static function invalidFormat(#[\SensitiveParameter] string $id): self
     {
-        return new self("Invalid session ID format: '$id'");
+        return new self('Invalid session ID format.');
     }
 }

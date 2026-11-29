@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Componenta\Session\Cookie;
 
+use Componenta\Clock\Clock;
 use Componenta\Http\Cookie\CookieHeaderLimits;
 use Componenta\Http\Cookie\Psr7\RequestCookies;
 use Componenta\Http\Cookie\Psr7\ResponseCookies;
 use Componenta\Http\Cookie\Psr7\ServerRequestCookies;
 use Componenta\Session\SessionCookieOptions;
 use Componenta\Session\SessionId;
+use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -19,9 +21,10 @@ final class SessionCookieManager implements SessionCookieManagerInterface
         private readonly CookieHeaderLimits $limits = new CookieHeaderLimits(),
         private readonly int $maxIdBytes = 512,
         private readonly bool $legacyFormEncodedValues = false,
+        private readonly ClockInterface $clock = new Clock(),
     ) {
-        if ($maxIdBytes < 1) {
-            throw new \InvalidArgumentException('Session cookie ID limit must be positive.');
+        if ($maxIdBytes < 1 || $maxIdBytes > SessionId::MAX_BYTES) {
+            throw new \InvalidArgumentException('Session cookie ID limit is outside the supported range.');
         }
     }
 
@@ -57,8 +60,8 @@ final class SessionCookieManager implements SessionCookieManagerInterface
         $definition = $options->toCookieDefinition();
         $cookie = match ($options->lifetime) {
             null => $definition->create($id->value),
-            0 => $definition->create($id->value, expiresAt: time(), maxAge: 0),
-            default => $definition->createForLifetime($id->value, $options->lifetime, time()),
+            0 => $definition->create($id->value, expiresAt: $this->clock->now()->getTimestamp(), maxAge: 0),
+            default => $definition->createForLifetime($id->value, $options->lifetime, $this->clock->now()->getTimestamp()),
         };
 
         return ResponseCookies::set($response, $cookie);

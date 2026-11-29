@@ -8,19 +8,19 @@ use Componenta\Session\SessionId;
 
 class StorageException extends SessionException
 {
-    public static function readFailed(SessionId $id, ?\Throwable $previous = null): self
+    public static function readFailed(#[\SensitiveParameter] SessionId $id, ?\Throwable $previous = null): self
     {
-        return new self("Failed to read session '{$id->value}'", 0, $previous);
+        return new self('Failed to read session.', 0, $previous);
     }
 
-    public static function writeFailed(SessionId $id, ?\Throwable $previous = null): self
+    public static function writeFailed(#[\SensitiveParameter] SessionId $id, ?\Throwable $previous = null): self
     {
-        return new self("Failed to write session '{$id->value}'", 0, $previous);
+        return new self('Failed to write session.', 0, $previous);
     }
 
-    public static function destroyFailed(SessionId $id, ?\Throwable $previous = null): self
+    public static function destroyFailed(#[\SensitiveParameter] SessionId $id, ?\Throwable $previous = null): self
     {
-        return new self("Failed to destroy session '{$id->value}'", 0, $previous);
+        return new self('Failed to destroy session.', 0, $previous);
     }
 
     public static function gcFailed(?\Throwable $previous = null): self
