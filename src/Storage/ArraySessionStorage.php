@@ -12,11 +12,8 @@ use Psr\Clock\ClockInterface;
 
 final class ArraySessionStorage implements VersionedSessionStorageInterface
 {
-    /** @var array<string, array{data: string, expires: int}> */
+    /** @var array<array-key, array{data: string, expires: int, revision: string}> */
     private array $sessions = [];
-
-    /** @var array<string, string> */
-    private array $revisions = [];
 
     public function __construct(
         private readonly ClockInterface $clock = new Clock(),
@@ -34,16 +31,7 @@ final class ArraySessionStorage implements VersionedSessionStorageInterface
 
     public function readVersioned(SessionId $id): ?SessionRecord
     {
-        $session = $this->sessions[$id->value] ?? null;
-        if ($session === null) {
-            return null;
-        }
-        if ($session['expires'] <= $this->clock->now()->getTimestamp()) {
-            $this->destroy($id);
-            return null;
-        }
-
-        return new SessionRecord($session['data'], $this->revisions[$id->value]);
+        return $this->readAt($id, $this->clock->now()->getTimestamp());
     }
 
     public function write(SessionId $id, #[\SensitiveParameter] string $data, int $ttl): void
@@ -57,8 +45,9 @@ final class ArraySessionStorage implements VersionedSessionStorageInterface
         #[\SensitiveParameter] string $data,
         int $expiresAt,
     ): ?string {
-        if ($this->readVersioned($id)?->revision !== $expectedRevision
-            || $expiresAt <= $this->clock->now()->getTimestamp()) {
+        $now = $this->clock->now()->getTimestamp();
+        if ($this->readAt($id, $now)?->revision !== $expectedRevision
+            || $expiresAt <= $now) {
             return null;
         }
 
@@ -75,9 +64,10 @@ final class ArraySessionStorage implements VersionedSessionStorageInterface
         if ($oldId->equals($newId)) {
             throw new \InvalidArgumentException('Session rotation requires distinct IDs.');
         }
-        if ($this->readVersioned($oldId)?->revision !== $expectedRevision
-            || $this->readVersioned($newId) !== null
-            || $expiresAt <= $this->clock->now()->getTimestamp()) {
+        $now = $this->clock->now()->getTimestamp();
+        if ($this->readAt($oldId, $now)?->revision !== $expectedRevision
+            || $this->readAt($newId, $now) !== null
+            || $expiresAt <= $now) {
             return null;
         }
 
@@ -88,7 +78,7 @@ final class ArraySessionStorage implements VersionedSessionStorageInterface
 
     public function destroy(SessionId $id): void
     {
-        unset($this->sessions[$id->value], $this->revisions[$id->value]);
+        unset($this->sessions[$id->value]);
     }
 
     public function exists(SessionId $id): bool
@@ -106,23 +96,42 @@ final class ArraySessionStorage implements VersionedSessionStorageInterface
         $now = $this->clock->now()->getTimestamp();
         foreach ($this->sessions as $key => $session) {
             if ($session['expires'] <= $now) {
-                unset($this->sessions[$key], $this->revisions[$key]);
+                unset($this->sessions[$key]);
                 $count++;
             }
         }
         return $count;
     }
 
-    /** @return array<string, array{data: string, expires: int}> */
+    /** @return array<array-key, array{data: string, expires: int}> */
     public function all(): array
     {
-        return $this->sessions;
+        return array_map(static fn (array $record): array => [
+            'data' => $record['data'],
+            'expires' => $record['expires'],
+        ], $this->sessions);
     }
 
     public function clear(): void
     {
         $this->sessions = [];
-        $this->revisions = [];
+    }
+
+    /**
+     * No caller-controlled operation is invoked after sampling the clock.
+     * Payload, expiry and revision are observed as one record.
+     */
+    private function readAt(SessionId $id, int $now): ?SessionRecord
+    {
+        $session = $this->sessions[$id->value] ?? null;
+        if ($session === null) {
+            return null;
+        }
+        if ($session['expires'] <= $now) {
+            $this->destroy($id);
+            return null;
+        }
+        return new SessionRecord($session['data'], $session['revision']);
     }
 
     private function store(SessionId $id, #[\SensitiveParameter] string $data, int $ttl): void
@@ -136,8 +145,7 @@ final class ArraySessionStorage implements VersionedSessionStorageInterface
             throw new StorageException('Session payload exceeds the configured size limit.');
         }
         $revision = RandomToken::generateHex(16);
-        $this->sessions[$id->value] = ['data' => $data, 'expires' => $expires];
-        $this->revisions[$id->value] = $revision;
+        $this->sessions[$id->value] = ['data' => $data, 'expires' => $expires, 'revision' => $revision];
         return $revision;
     }
 
