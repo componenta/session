@@ -6,7 +6,7 @@ namespace Componenta\Session\Tests;
 
 use Componenta\Http\Cookie\CookieHeaderLimits;
 use Componenta\Session\Cookie\SessionCookieManager;
-use Componenta\Session\SameSite;
+use Componenta\Http\Cookie\SameSite;
 use Componenta\Session\SessionCookieOptions;
 use Componenta\Session\SessionId;
 use InvalidArgumentException;
@@ -22,6 +22,15 @@ final class SessionCookieManagerTest extends TestCase
         $options = new SessionCookieOptions(name: 'sid', domain: '.EXAMPLE.COM');
         self::assertSame($options->toCookieDefinition(), $options->toCookieDefinition());
         self::assertSame('example.com', $options->toCookieDefinition()->domain);
+    }
+
+    public function testUsesTheSharedCookieSameSiteContract(): void
+    {
+        $options = new SessionCookieOptions(sameSite: SameSite::Strict);
+        self::assertSame(SameSite::Strict, $options->sameSite);
+        self::assertSame(SameSite::Strict, $options->toCookieDefinition()->sameSite);
+        $header = (new SessionCookieManager())->write(new Response(), new SessionId('abc'), $options)->getHeaderLine('Set-Cookie');
+        self::assertContains('SameSite=Strict', explode('; ', $header));
     }
 
     public function testWritesDomainAndPreservesUnrelatedCookie(): void

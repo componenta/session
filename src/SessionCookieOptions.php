@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Componenta\Session;
 
 use Componenta\Http\Cookie\CookieDefinition;
-use Componenta\Http\Cookie\SameSite as CookieSameSite;
+use Componenta\Http\Cookie\SameSite;
 use InvalidArgumentException;
 
 readonly class SessionCookieOptions
@@ -35,7 +35,7 @@ readonly class SessionCookieOptions
             domain: $this->domain === '' ? null : $this->domain,
             secure: $this->secure,
             httpOnly: $this->httpOnly,
-            sameSite: CookieSameSite::from($this->sameSite->value),
+            sameSite: $this->sameSite,
         );
     }
 

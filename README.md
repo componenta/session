@@ -104,6 +104,7 @@ stateful middleware.
 - New file names are always sess_~ followed by SHA-256 of the ID. Old raw-ID
   filenames are not looked up or collected. Invalidate/reissue sessions and
   securely remove old files offline, or explicitly migrate them while stopped.
+- Use `Componenta\\Http\\Cookie\\SameSite` instead of the former `Componenta\\Session\\SameSite` enum.
 - The default serializer changed to JSON. Existing PHP payloads must be
   migrated offline or invalidated; explicitly configure PhpSerializer only
   when the backing store is trusted and PHP data types are required.
