@@ -46,13 +46,13 @@ final class SessionLifecycleConcurrencyTest extends TestCase
         yield 'file' => [true];
     }
 
-    /** @return array{SessionManager, SessionManager, SessionStorageInterface} */
+    /** @return array{SessionManager, SessionManager, SessionStorageInterface, FrozenClock} */
     private function managers(bool $file): array
     {
         $clock = new FrozenClock('2030-01-01', 'UTC');
         $storage = $file ? new FileSessionStorage($this->directory, clock: $clock) : new ArraySessionStorage($clock);
         $other = $file ? new FileSessionStorage($this->directory, clock: $clock) : $storage;
-        return [new SessionManager($storage, clock: $clock), new SessionManager($other, clock: $clock), $storage];
+        return [new SessionManager($storage, clock: $clock), new SessionManager($other, clock: $clock), $storage, $clock];
     }
 
     #[DataProvider('backends')]
@@ -119,7 +119,7 @@ final class SessionLifecycleConcurrencyTest extends TestCase
     #[DataProvider('backends')]
     public function testRegenerationCollisionLeavesOriginalSessionUnchanged(bool $file): void
     {
-        [$first, , $storage] = $this->managers($file);
+        [$first, , $storage, $clock] = $this->managers($file);
         $session = $first->start();
         $first->save($session);
         $occupied = new SessionId('occupied');
@@ -128,7 +128,7 @@ final class SessionLifecycleConcurrencyTest extends TestCase
             public function __construct(private SessionId $id) {}
             public function generate(): SessionId { return $this->id; }
         };
-        $manager = new SessionManager($storage, idGenerator: $generator);
+        $manager = new SessionManager($storage, idGenerator: $generator, clock: $clock);
         $original = $manager->start($session->id);
         try {
             $manager->regenerate($original);
