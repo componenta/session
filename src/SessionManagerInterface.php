@@ -39,9 +39,9 @@ interface SessionManagerInterface
     /**
      * Regenerates session ID.
      *
-     * @param bool $deleteOld Delete old session data
+     * Invalidates the old identifier after successfully publishing the new record.
      */
-    public function regenerate(SessionInterface $session, bool $deleteOld = true): void;
+    public function regenerate(SessionInterface $session): void;
 
     /**
      * Performs garbage collection.

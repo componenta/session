@@ -1,0 +1,89 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\Session\Tests;
+
+use Componenta\Clock\FrozenClock;
+use Componenta\Session\Exception\StorageException;
+use Componenta\Session\SessionId;
+use Componenta\Session\Storage\ArraySessionStorage;
+use Componenta\Session\Storage\FileSessionStorage;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+final class SessionStorageLimitsTest extends TestCase
+{
+    private string $directory;
+
+    protected function setUp(): void
+    {
+        $this->directory = sys_get_temp_dir() . '/componenta-session-' . bin2hex(random_bytes(16));
+        mkdir($this->directory, 0700);
+    }
+
+    protected function tearDown(): void
+    {
+        foreach (glob($this->directory . '/*') ?: [] as $path) {
+            unlink($path);
+        }
+        rmdir($this->directory);
+    }
+
+    public static function backends(): iterable
+    {
+        yield 'array' => [false];
+        yield 'file' => [true];
+    }
+
+    #[DataProvider('backends')]
+    public function testOversizedWriteAndRotationPreservePreviousRecord(bool $file): void
+    {
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $storage = $file
+            ? new FileSessionStorage($this->directory, clock: $clock, maxPayloadBytes: 4)
+            : new ArraySessionStorage($clock, maxPayloadBytes: 4);
+        $old = new SessionId('old');
+        $new = new SessionId('new');
+        $revision = $storage->compareAndWrite($old, null, "ab\0c", 60);
+        self::assertNotNull($revision);
+        foreach ([
+            fn () => $storage->compareAndWrite($old, $revision, '12345', 60),
+            fn () => $storage->rotate($old, $revision, $new, '12345', 60),
+        ] as $operation) {
+            try {
+                $operation();
+                self::fail('Oversized write accepted.');
+            } catch (StorageException) {
+                self::assertSame("ab\0c", $storage->read($old));
+                self::assertSame($revision, $storage->readVersioned($old)?->revision);
+                self::assertFalse($storage->exists($new));
+            }
+        }
+    }
+
+    public function testOversizedLegacyRecordIsRejectedRatherThanTruncated(): void
+    {
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $storage = new FileSessionStorage($this->directory, clock: $clock, maxPayloadBytes: 4);
+        $path = $this->directory . '/sess_old';
+        file_put_contents($path, '12345');
+        touch($path, $clock->now()->getTimestamp() + 60);
+        $this->expectException(StorageException::class);
+        $storage->read(new SessionId('old'));
+    }
+
+    public function testSymbolicLinkIsNotInterpretedAsAnAbsentSession(): void
+    {
+        if (DIRECTORY_SEPARATOR !== '/' || !function_exists('symlink')) {
+            self::markTestSkipped('POSIX symlink support required.');
+        }
+        $target = $this->directory . '/target';
+        file_put_contents($target, 'unrelated');
+        if (!@symlink($target, $this->directory . '/sess_old')) {
+            self::markTestSkipped('Symlink unavailable.');
+        }
+        $this->expectException(StorageException::class);
+        (new FileSessionStorage($this->directory))->read(new SessionId('old'));
+    }
+}

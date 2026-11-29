@@ -23,8 +23,9 @@ interface VersionedSessionStorageInterface extends SessionStorageInterface
 
     /**
      * Verify the old revision and absence of the new ID, publish the new record,
-     * and optionally invalidate the old ID in the same synchronized operation.
+     * and invalidate the old ID in the same synchronized operation.
      * Return the new revision or null on conflict. IDs must be distinct.
+     * A conflict must leave both live records unchanged. No dual-valid grace period.
      */
     public function rotate(
         SessionId $oldId,
@@ -32,6 +33,5 @@ interface VersionedSessionStorageInterface extends SessionStorageInterface
         SessionId $newId,
         string $data,
         int $ttl,
-        bool $deleteOld = true,
     ): ?string;
 }

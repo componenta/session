@@ -6,6 +6,7 @@ namespace Componenta\Session\Storage;
 
 use Componenta\Clock\Clock;
 use Componenta\Session\SessionId;
+use Componenta\Session\Exception\StorageException;
 use Componenta\Stdlib\RandomToken;
 use Psr\Clock\ClockInterface;
 
@@ -17,7 +18,14 @@ final class ArraySessionStorage implements VersionedSessionStorageInterface
     /** @var array<string, string> */
     private array $revisions = [];
 
-    public function __construct(private readonly ClockInterface $clock = new Clock()) {}
+    public function __construct(
+        private readonly ClockInterface $clock = new Clock(),
+        private readonly int $maxPayloadBytes = 1048576,
+    ) {
+        if ($maxPayloadBytes < 1) {
+            throw new \InvalidArgumentException('Session payload limit must be positive.');
+        }
+    }
 
     public function read(SessionId $id): ?string
     {
@@ -63,7 +71,6 @@ final class ArraySessionStorage implements VersionedSessionStorageInterface
         SessionId $newId,
         #[\SensitiveParameter] string $data,
         int $ttl,
-        bool $deleteOld = true,
     ): ?string {
         if ($oldId->equals($newId)) {
             throw new \InvalidArgumentException('Session rotation requires distinct IDs.');
@@ -75,9 +82,7 @@ final class ArraySessionStorage implements VersionedSessionStorageInterface
         }
 
         $revision = $this->publish($newId, $data, $expires);
-        if ($deleteOld) {
-            $this->destroy($oldId);
-        }
+        $this->destroy($oldId);
         return $revision;
     }
 
@@ -127,6 +132,9 @@ final class ArraySessionStorage implements VersionedSessionStorageInterface
 
     private function publish(SessionId $id, #[\SensitiveParameter] string $data, int $expires): string
     {
+        if (strlen($data) > $this->maxPayloadBytes) {
+            throw new StorageException('Session payload exceeds the configured size limit.');
+        }
         $revision = RandomToken::generateHex(16);
         $this->sessions[$id->value] = ['data' => $data, 'expires' => $expires];
         $this->revisions[$id->value] = $revision;

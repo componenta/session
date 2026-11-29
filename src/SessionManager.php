@@ -105,10 +105,10 @@ final class SessionManager implements SessionManagerInterface
         }
     }
 
-    public function regenerate(SessionInterface $session, bool $deleteOld = true): void
+    public function regenerate(SessionInterface $session): void
     {
         $session = $this->managed($session);
-        $this->mutate($session, function () use ($session, $deleteOld): void {
+        $this->mutate($session, function () use ($session): void {
             $state = $this->state($session);
             if ($state['destroyed']) {
                 throw new SessionConflictException('Cannot regenerate a destroyed session.');
@@ -119,7 +119,7 @@ final class SessionManager implements SessionManagerInterface
             $raw = $this->encode($session);
             $this->state($session);
             $revision = $this->storage->rotate(
-                $old, $state['revision'], $new, $raw, $this->ttl($session), $deleteOld,
+                $old, $state['revision'], $new, $raw, $this->ttl($session),
             );
             if ($revision === null) {
                 throw new SessionConflictException('Session changed or the generated ID is already in use.');

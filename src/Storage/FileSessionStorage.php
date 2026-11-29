@@ -20,13 +20,18 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
 {
     private const string MAGIC = "\0Componenta.Session.1\0";
     private const int REVISION_BYTES = 32;
+    private const int MAX_OVERHEAD = 64;
     private string $savePath;
 
     public function __construct(
         string $savePath,
         private string $prefix = 'sess_',
         private ClockInterface $clock = new Clock(),
+        private int $maxPayloadBytes = 1048576,
     ) {
+        if ($maxPayloadBytes < 1 || $maxPayloadBytes > PHP_INT_MAX - self::MAX_OVERHEAD) {
+            throw new \InvalidArgumentException('Session payload limit is outside the supported range.');
+        }
         if (preg_match('/\A[A-Za-z0-9_-]{1,64}\z/D', $prefix) !== 1) {
             throw new \InvalidArgumentException('Invalid session file prefix.');
         }
@@ -82,7 +87,6 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         SessionId $newId,
         #[\SensitiveParameter] string $data,
         int $ttl,
-        bool $deleteOld = true,
     ): ?string {
         if ($oldId->equals($newId)) {
             throw new \InvalidArgumentException('Session rotation requires distinct IDs.');
@@ -93,24 +97,22 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
             throw new StorageException('Session storage key collision.');
         }
 
-        return $this->locked([$old, $new], LOCK_EX, function () use ($old, $new, $expectedRevision, $data, $ttl, $deleteOld): ?string {
+        return $this->locked([$old, $new], LOCK_EX, function () use ($old, $new, $expectedRevision, $data, $ttl): ?string {
             $expires = $this->expiry($ttl);
             if ($this->readRecord($old)?->revision !== $expectedRevision || $this->readRecord($new) !== null) {
                 return null;
             }
             // The new ID is not exposed until the entire operation succeeds.
             $revision = $this->publish($new, $data, $expires);
-            if ($deleteOld) {
+            try {
+                $this->delete($old);
+            } catch (\Throwable $failure) {
                 try {
-                    $this->delete($old);
-                } catch (\Throwable $failure) {
-                    try {
-                        $this->delete($new);
-                    } catch (\Throwable $cleanup) {
-                        throw new StorageException('Session rotation failed and the unpublished record could not be removed.', previous: $failure);
-                    }
-                    throw $failure;
+                    $this->delete($new);
+                } catch (\Throwable $cleanup) {
+                    throw new StorageException('Session rotation failed and the unpublished record could not be removed.', previous: $failure);
                 }
+                throw $failure;
             }
             return $revision;
         });
@@ -135,12 +137,14 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         }
         // This backend stores absolute expiry in mtime; maxLifetime is a
         // native-handler fallback, not a second TTL for already dated records.
-        $entries = @scandir($this->savePath, SCANDIR_SORT_NONE);
-        if ($entries === false) {
-            throw StorageException::gcFailed();
+        try {
+            $entries = new \FilesystemIterator($this->savePath, \FilesystemIterator::SKIP_DOTS);
+        } catch (\UnexpectedValueException $failure) {
+            throw StorageException::gcFailed($failure);
         }
         $count = 0;
-        foreach ($entries as $name) {
+        foreach ($entries as $entry) {
+            $name = $entry->getFilename();
             if (!str_starts_with($name, $this->prefix)) {
                 continue;
             }
@@ -177,6 +181,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
 
     private function liveStat(string $path): ?array
     {
+        $this->assertWritableDestination($path);
         $stat = $this->stat($path);
         return $stat !== null && $stat['mtime'] > $this->clock->now()->getTimestamp() ? $stat : null;
     }
@@ -189,7 +194,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         }
 
         try {
-            $raw = FileReader::read($path);
+            $raw = FileReader::read($path, maxBytes: $this->maxPayloadBytes + self::MAX_OVERHEAD);
         } catch (\Throwable $failure) {
             throw new StorageException('Failed to read session data.', previous: $failure);
         }
@@ -198,6 +203,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
             // Legacy files store the raw payload and an absolute expiry in mtime.
             // The first versioned write migrates the file in place.
             $revision = 'legacy:' . hash('sha256', $stat['dev'] . ':' . $stat['ino'] . ':' . $stat['mtime'] . ':' . $raw);
+            $this->assertPayloadSize($raw);
             return new SessionRecord($raw, $revision);
         }
 
@@ -206,11 +212,14 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         if (!RandomToken::matchesHex($revision, 16) || ($raw[$offset + self::REVISION_BYTES] ?? null) !== "\0") {
             throw new StorageException('Invalid versioned session record.');
         }
-        return new SessionRecord(substr($raw, $offset + self::REVISION_BYTES + 1), $revision);
+        $data = substr($raw, $offset + self::REVISION_BYTES + 1);
+        $this->assertPayloadSize($data);
+        return new SessionRecord($data, $revision);
     }
 
     private function publish(string $path, #[\SensitiveParameter] string $data, int $expires): string
     {
+        $this->assertPayloadSize($data);
         $this->assertWritableDestination($path);
         $revision = RandomToken::generateHex(16);
         // One reserved temporary name per lock stripe, never per client ID.
@@ -221,7 +230,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         try {
             FileWriter::create($temporary, [self::MAGIC . $revision . "\0", $data]);
             $created = true;
-            if (!@touch($temporary, $expires)) {
+            if (!@touch($temporary, $expires) || ($this->stat($temporary)['mtime'] ?? null) !== $expires) {
                 throw new StorageException('Failed to set session expiration.');
             }
             $this->assertWritableDestination($path);
@@ -301,6 +310,13 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
     private function stripe(string $path): string
     {
         return substr(hash('sha256', basename($path)), 0, 2);
+    }
+
+    private function assertPayloadSize(#[\SensitiveParameter] string $data): void
+    {
+        if (strlen($data) > $this->maxPayloadBytes) {
+            throw new StorageException('Session payload exceeds the configured size limit.');
+        }
     }
 
     private function expiry(int $ttl): int
