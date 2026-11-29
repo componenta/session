@@ -11,9 +11,9 @@ final class SessionMetadata
         public \DateTimeImmutable $lastUsedAt = new \DateTimeImmutable(),
     ) {}
 
-    public function touch(): void
+    public function touch(?\DateTimeImmutable $now = null): void
     {
-        $this->lastUsedAt = new \DateTimeImmutable();
+        $this->lastUsedAt = $now ?? new \DateTimeImmutable();
     }
 
     public function toArray(): array
@@ -24,11 +24,12 @@ final class SessionMetadata
         ];
     }
 
-    public static function fromArray(array $data): self
+    public static function fromArray(array $data, ?\DateTimeImmutable $now = null): self
     {
+        $now ??= new \DateTimeImmutable();
         return new self(
-            new \DateTimeImmutable()->setTimestamp($data['created_at'] ?? time()),
-            new \DateTimeImmutable()->setTimestamp($data['last_used_at'] ?? time()),
+            $now->setTimestamp($data['created_at'] ?? $now->getTimestamp()),
+            $now->setTimestamp($data['last_used_at'] ?? $now->getTimestamp()),
         );
     }
 }
