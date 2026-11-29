@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Componenta\Session\Storage;
 
 use Componenta\Clock\Clock;
+use Componenta\Clock\MonotonicClock;
+use Componenta\Clock\MonotonicClockInterface;
 use Componenta\Session\Exception\StorageException;
 use Componenta\Session\Exception\StorageLockTimeoutException;
 use Componenta\Session\SessionId;
@@ -24,12 +26,14 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
     private const int MAX_OVERHEAD = 64;
     private string $savePath;
 
+    /** @param MonotonicClockInterface $monotonicClock Source must progress during real lock waits. */
     public function __construct(
         string $savePath,
         private string $prefix = 'sess_',
         private ClockInterface $clock = new Clock(),
         private int $maxPayloadBytes = 1048576,
         private int $lockWaitMilliseconds = 2000,
+        private MonotonicClockInterface $monotonicClock = new MonotonicClock(),
     ) {
         if ($lockWaitMilliseconds < 0 || $lockWaitMilliseconds > 60000) {
             throw new \InvalidArgumentException('Session lock wait must be between 0 and 60000 milliseconds.');
@@ -353,7 +357,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         $stripes = array_unique($stripes);
         sort($stripes, SORT_STRING);
         $handles = [];
-        $started = self::monotonicNow();
+        $started = $this->monotonicNow();
         try {
             foreach ($stripes as $stripe) {
                 // Stable separate lock inodes survive atomic data-file replacement.
@@ -403,28 +407,26 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
             if ($skipBusy) {
                 return false;
             }
-            $now = self::monotonicNow();
+            $now = $this->monotonicNow();
             $remaining = $budget - ($now - $started);
             if ($remaining <= 0) {
                 throw new StorageLockTimeoutException('Timed out waiting for session storage lock.');
             }
             // Small bounded delay; no wall-clock adjustment can extend the wait.
             usleep((int) max(1, min(1000, ceil($remaining / 1000))));
-            if (self::monotonicNow() - $started >= $budget) {
+            if ($this->monotonicNow() - $started >= $budget) {
                 throw new StorageLockTimeoutException('Timed out waiting for session storage lock.');
             }
         }
     }
 
-    private static function monotonicNow(): int|float
+    private function monotonicNow(): int|float
     {
-        $now = hrtime(true);
-        // PHP documents false on failure, although the analyzer models success only.
-        // @phpstan-ignore identical.alwaysFalse
-        if ($now === false) {
-            throw new StorageException('Monotonic clock is unavailable for session locking.');
+        try {
+            return $this->monotonicClock->nowNanoseconds();
+        } catch (\RuntimeException $failure) {
+            throw new StorageException('Monotonic clock is unavailable for session locking.', 0, $failure);
         }
-        return $now;
     }
 
     private function stripe(string $path): string

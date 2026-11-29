@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Componenta\Session\Tests;
 
 use Componenta\Clock\FrozenClock;
+use Componenta\Clock\MonotonicClockInterface;
+use Componenta\Session\Exception\StorageException;
 use Componenta\Session\Exception\StorageLockTimeoutException;
 use Componenta\Session\SessionId;
 use Componenta\Session\Storage\FileSessionStorage;
@@ -123,5 +125,54 @@ final class FileSessionStorageLockTest extends TestCase
         self::assertSame(1, $storage->gc(60));
         self::assertFileDoesNotExist($temporary);
         self::assertFalse($storage->exists($busy));
+    }
+
+    public function testLockTimeoutUsesMonotonicTimeNotTheWallClock(): void
+    {
+        $id = new SessionId('timed');
+        $writer = new FileSessionStorage($this->directory);
+        $writer->write($id, 'committed', 60);
+        $source = new class implements MonotonicClockInterface {
+            public int $reads = 0;
+            public function nowNanoseconds(): int
+            {
+                // The second read reaches the entire one-millisecond budget.
+                return $this->reads++ === 0 ? 0 : 1_000_000;
+            }
+        };
+        $storage = new FileSessionStorage($this->directory, lockWaitMilliseconds: 1, monotonicClock: $source);
+        $handle = $this->hold($id);
+        try {
+            try {
+                $storage->read($id);
+                self::fail('Busy lock did not time out.');
+            } catch (StorageLockTimeoutException) {
+                self::assertSame(2, $source->reads);
+            }
+        } finally {
+            fclose($handle);
+        }
+        self::assertSame('committed', $writer->read($id));
+    }
+
+    public function testMonotonicFailurePreservesStorageExceptionAndCause(): void
+    {
+        $error = new \RuntimeException('Clock failed.');
+        $source = new class($error) implements MonotonicClockInterface {
+            public function __construct(private \RuntimeException $error) {}
+            public function nowNanoseconds(): int
+            {
+                throw $this->error;
+            }
+        };
+        $storage = new FileSessionStorage($this->directory, monotonicClock: $source);
+        $id = new SessionId('clock-failure');
+        try {
+            $storage->write($id, 'must-not-publish', 60);
+            self::fail('Storage accepted a failed monotonic clock.');
+        } catch (StorageException $failure) {
+            self::assertSame($error, $failure->getPrevious());
+        }
+        self::assertFalse((new FileSessionStorage($this->directory))->exists($id));
     }
 }

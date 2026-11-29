@@ -10,7 +10,7 @@
         "middleware"
     ],
     "require": {
-        "componenta/clock": "^1.2",
+        "componenta/clock": "dev-refactor/monotonic-standalone-clock-2026-11-29",
         "componenta/default-value": "^1.0",
         "componenta/file-reader": "^1.0",
         "componenta/file-writer": "^1.0",
@@ -53,5 +53,11 @@
         "branch-alias": {
             "dev-fix/session-deep-audit-2026-11-29": "2.0.x-dev"
         }
-    }
+    },
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/componenta/clock.git"
+        }
+    ]
 }
