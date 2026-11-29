@@ -22,7 +22,10 @@ final class SessionData implements \Countable, \IteratorAggregate
         private array $attributes = [],
         private array $flashCurrent = [],
         private array $flashNew = [],
-    ) {}
+    ) {
+        $this->flashCurrent = self::normalizeFlashes($flashCurrent);
+        $this->flashNew = self::normalizeFlashes($flashNew);
+    }
 
     // === CRUD ===
 
@@ -216,16 +219,16 @@ final class SessionData implements \Countable, \IteratorAggregate
      */
     public function flashMany(string $type, array $messages): void
     {
-        foreach ($messages as $message) {
-            $this->flash($type, $message);
+        $validated = self::normalizeFlashes([$type => $messages]);
+        if (isset($validated[$type])) {
+            $this->flashNew[$type] = array_merge($this->flashNew[$type] ?? [], $validated[$type]);
         }
     }
 
     public function reflash(): void
     {
         foreach ($this->flashCurrent as $type => $messages) {
-            $this->flashNew[$type] ??= [];
-            $this->flashNew[$type] = array_merge($this->flashNew[$type], $messages);
+            $this->flashNew[$type] = array_merge($messages, $this->flashNew[$type] ?? []);
         }
         $this->flashCurrent = [];
     }
@@ -236,7 +239,7 @@ final class SessionData implements \Countable, \IteratorAggregate
     public function getFlashes(string $type): array
     {
         $messages = $this->peekFlashes($type);
-        unset($this->flashCurrent[$type]);
+        unset($this->flashCurrent[$type], $this->flashNew[$type]);
 
         return $messages;
     }
@@ -265,7 +268,7 @@ final class SessionData implements \Countable, \IteratorAggregate
     public function getAllFlashes(): array
     {
         $all = $this->peekAllFlashes();
-        $this->flashCurrent = [];
+        $this->clearFlashes();
 
         return $all;
     }
@@ -350,17 +353,34 @@ final class SessionData implements \Countable, \IteratorAggregate
         if (!is_array($data[self::ATTRIBUTES_KEY] ?? null) || !is_array($data[self::FLASH_KEY] ?? null)) {
             throw new \InvalidArgumentException('Invalid stored session attributes or flashes.');
         }
-        foreach ($data[self::FLASH_KEY] as $messages) {
+        return new self($data[self::ATTRIBUTES_KEY], $data[self::FLASH_KEY]);
+    }
+
+    /** @param array<array-key, mixed> $flashes
+     * @return array<array-key, list<string>>
+     */
+    private static function normalizeFlashes(array $flashes): array
+    {
+        $result = [];
+        foreach ($flashes as $type => $messages) {
             if (!is_array($messages) || !array_is_list($messages)) {
-                throw new \InvalidArgumentException('Invalid stored flash message list.');
+                throw new \InvalidArgumentException('Invalid flash message list.');
             }
             foreach ($messages as $message) {
                 if (!is_string($message)) {
-                    throw new \InvalidArgumentException('Invalid stored flash message.');
+                    throw new \InvalidArgumentException('Invalid flash message.');
                 }
             }
+            if ($messages !== []) {
+                $result[$type] = $messages;
+            }
         }
-        return new self($data[self::ATTRIBUTES_KEY], $data[self::FLASH_KEY]);
+        return $result;
+    }
+
+    public function __debugInfo(): array
+    {
+        return ['attributes' => count($this->attributes), 'flashTypes' => count($this->peekAllFlashes())];
     }
 
     private function getTyped(string $key, mixed $default): mixed

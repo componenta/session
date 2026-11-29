@@ -18,5 +18,10 @@ final class Session implements SessionInterface
         $this->id = $id;
     }
 
+    public function __debugInfo(): array
+    {
+        return ['id' => '[redacted]', 'data' => '[redacted]'];
+    }
+
     private function __clone() {}
 }

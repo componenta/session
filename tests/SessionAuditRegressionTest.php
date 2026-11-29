@@ -128,4 +128,29 @@ final class SessionAuditRegressionTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         SessionData::fromArray(['_attributes' => [], '_flash' => ['notice' => [123]]]);
     }
+
+    public function testReducedIdleLifetimeRejectsPreviouslyLongerLivedRecord(): void
+    {
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $storage = new ArraySessionStorage($clock);
+        $original = new SessionManager($storage, config: new SessionConfig(ttl: 100), clock: $clock);
+        $session = $original->start();
+        $original->save($session);
+        $clock->advance('+20 seconds');
+        $stricter = new SessionManager($storage, config: new SessionConfig(ttl: 20), clock: $clock);
+        self::assertTrue($storage->exists($session->id));
+        self::assertFalse($session->id->equals($stricter->start($session->id)->id));
+    }
+
+    public function testSuccessfulSavePersistsLatestActivityTimestamp(): void
+    {
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $storage = new ArraySessionStorage($clock);
+        $manager = new SessionManager($storage, config: new SessionConfig(ttl: 20), clock: $clock);
+        $session = $manager->start();
+        $clock->advance('+15 seconds');
+        $manager->save($session);
+        $clock->advance('+15 seconds');
+        self::assertTrue($session->id->equals($manager->start($session->id)->id));
+    }
 }

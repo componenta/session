@@ -43,7 +43,8 @@ final class SessionManager implements SessionManagerInterface
             } catch (\Throwable $failure) {
                 throw SessionException::startFailed('Invalid session data', $failure);
             }
-            if ($this->remainingLifetime($session, $now) > 0) {
+            if ($this->remainingLifetime($session, $now) > 0
+                && $this->remainingSince($session->metadata->lastUsedAt->getTimestamp(), $this->config->ttl, $now->getTimestamp()) > 0) {
                 $session->metadata->touch($now);
                 $this->remember($session, $record->revision);
                 return $session;
@@ -66,7 +67,8 @@ final class SessionManager implements SessionManagerInterface
                 return;
             }
 
-            $raw = $this->encode($session);
+            $now = $this->clock->now();
+            $raw = $this->encode($session, $now);
             $this->state($session);
             $revision = $this->storage->compareAndWrite(
                 $state['id'], $state['revision'], $raw, $this->ttl($session),
@@ -75,6 +77,7 @@ final class SessionManager implements SessionManagerInterface
                 throw new SessionConflictException('Session changed, expired or was destroyed before save.');
             }
 
+            $session->metadata->touch($now);
             $this->remember($session, $revision);
         });
     }
@@ -116,7 +119,8 @@ final class SessionManager implements SessionManagerInterface
 
             $old = $state['id'];
             $new = $this->generateId($old);
-            $raw = $this->encode($session);
+            $now = $this->clock->now();
+            $raw = $this->encode($session, $now);
             $this->state($session);
             $revision = $this->storage->rotate(
                 $old, $state['revision'], $new, $raw, $this->ttl($session),
@@ -126,6 +130,7 @@ final class SessionManager implements SessionManagerInterface
             }
 
             $session->replaceId($new);
+            $session->metadata->touch($now);
             $this->remember($session, $revision);
         });
     }
@@ -211,10 +216,16 @@ final class SessionManager implements SessionManagerInterface
 
     private function remainingLifetime(Session $session, \DateTimeImmutable $now): int
     {
-        $created = $session->metadata->createdAt->getTimestamp();
-        $current = $now->getTimestamp();
-        $lifetime = $this->config->absoluteLifetime;
-        $deadline = $created > PHP_INT_MAX - $lifetime ? PHP_INT_MAX : $created + $lifetime;
+        return $this->remainingSince(
+            $session->metadata->createdAt->getTimestamp(),
+            $this->config->absoluteLifetime,
+            $now->getTimestamp(),
+        );
+    }
+
+    private function remainingSince(int $start, int $lifetime, int $current): int
+    {
+        $deadline = $start > PHP_INT_MAX - $lifetime ? PHP_INT_MAX : $start + $lifetime;
 
         if ($current >= $deadline) {
             return 0;
@@ -232,11 +243,13 @@ final class SessionManager implements SessionManagerInterface
         return min($this->config->ttl, $remaining);
     }
 
-    private function encode(Session $session): string
+    private function encode(Session $session, \DateTimeImmutable $now): string
     {
         try {
+            $metadata = $session->metadata->toArray();
+            $metadata['last_used_at'] = max($metadata['last_used_at'], $now->getTimestamp());
             return $this->serializer->serialize([
-                self::METADATA_KEY => $session->metadata->toArray(),
+                self::METADATA_KEY => $metadata,
                 self::DATA_KEY => $session->data->toArray(),
             ]);
         } catch (\Throwable $failure) {
