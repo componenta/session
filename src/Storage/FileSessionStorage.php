@@ -326,10 +326,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         $stripes = array_unique($stripes);
         sort($stripes, SORT_STRING);
         $handles = [];
-        $started = hrtime(true);
-        if ($started === false) {
-            throw new StorageException('Monotonic clock is unavailable for session locking.');
-        }
+        $started = self::monotonicNow();
         try {
             foreach ($stripes as $stripe) {
                 // Stable separate lock inodes survive atomic data-file replacement.
@@ -379,21 +376,28 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
             if ($skipBusy) {
                 return false;
             }
-            $now = hrtime(true);
-            if ($now === false) {
-                throw new StorageException('Monotonic clock is unavailable for session locking.');
-            }
+            $now = self::monotonicNow();
             $remaining = $budget - ($now - $started);
             if ($remaining <= 0) {
                 throw new StorageLockTimeoutException('Timed out waiting for session storage lock.');
             }
             // Small bounded delay; no wall-clock adjustment can extend the wait.
             usleep((int) max(1, min(1000, ceil($remaining / 1000))));
-            $now = hrtime(true);
-            if ($now === false || $now - $started >= $budget) {
+            if (self::monotonicNow() - $started >= $budget) {
                 throw new StorageLockTimeoutException('Timed out waiting for session storage lock.');
             }
         }
+    }
+
+    private static function monotonicNow(): int|float
+    {
+        $now = hrtime(true);
+        // PHP documents false on failure, although the analyzer models success only.
+        // @phpstan-ignore identical.alwaysFalse
+        if ($now === false) {
+            throw new StorageException('Monotonic clock is unavailable for session locking.');
+        }
+        return $now;
     }
 
     private function stripe(string $path): string
