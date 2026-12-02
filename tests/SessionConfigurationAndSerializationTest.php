@@ -85,6 +85,40 @@ final class SessionConfigurationAndSerializationTest extends TestCase
         (new PhpSerializer())->unserialize($payload);
     }
 
+    /** @return iterable<string, array{bool|array<array-key, mixed>, int}> */
+    public static function invalidSerializerConfigurations(): iterable
+    {
+        yield 'zero depth' => [false, 0];
+        yield 'associative allowlist' => [['probe' => SessionSerializationProbe::class], 10];
+        yield 'non-class allowlist entry' => [[42], 10];
+        yield 'empty class name' => [[''], 10];
+    }
+
+    /** @param bool|array<array-key, mixed> $allowedClasses */
+    #[DataProvider('invalidSerializerConfigurations')]
+    public function testRejectsInvalidPhpSerializerConfigurations(bool|array $allowedClasses, int $depth): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+
+        new PhpSerializer($allowedClasses, $depth);
+    }
+
+    public function testReadsLegacyEmptyPhpSessionData(): void
+    {
+        self::assertSame([], (new PhpSerializer())->unserialize(''));
+    }
+
+    public function testRejectsPayloadsExceedingTheConfiguredEncodeDepth(): void
+    {
+        $serializer = new PhpSerializer(maxDepth: 2);
+        $atLimit = ['parent' => ['value' => 1]];
+        self::assertSame($atLimit, $serializer->unserialize($serializer->serialize($atLimit)));
+
+        $this->expectException(SerializationException::class);
+
+        $serializer->serialize(['parent' => ['child' => ['value' => 1]]]);
+    }
+
     public function testRejectsResourceInsteadOfSilentlyChangingItToInteger(): void
     {
         $handle = fopen('php://memory', 'r+');

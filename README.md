@@ -1,6 +1,6 @@
 # Componenta Session
 
-Explicit server-side session lifecycle for PHP 8.4+. No global session state.
+Explicit server-side session lifecycle for 64-bit PHP 8.4+. No global session state.
 The manager requires a versioned store; ordinary read/write backends cannot
 silently opt out of concurrency protection.
 
@@ -149,10 +149,7 @@ composer test-coverage
 composer analyse
 ```
 
-For unpublished Componenta dependencies, the manual CI source-integration
-workflow installs pinned source checkouts with explicit synthetic versions.
-This verifies integration, not availability of stable releases on Packagist.
-Run release installation separately after dependencies are tagged.
+CI installs stable dependencies on Linux and Windows. PHP 8.4 exercises the lowest dependency graph and PHP 8.5 the latest graph. The workflow adds public GitHub repositories for the File Reader and File Writer chains, HTTP Cookie and Random Token so Composer can select their stable tags. The manual `source_dependencies` option runs the pinned source fixture with local candidate version labels.
 
 ## Standards
 
