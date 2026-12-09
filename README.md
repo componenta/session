@@ -149,7 +149,7 @@ composer test-coverage
 composer analyse
 ```
 
-CI installs stable dependencies on Linux and Windows. PHP 8.4 exercises the lowest dependency graph and PHP 8.5 the latest graph. The workflow adds public GitHub repositories for the File Reader and File Writer chains, HTTP Cookie and Random Token so Composer can select their stable tags. The manual `source_dependencies` option runs the pinned source fixture with local candidate version labels.
+CI resolves published dependencies on Linux and Windows. PHP 8.4 exercises the lowest dependency graph and PHP 8.5 the latest graph.
 
 ## Standards
 

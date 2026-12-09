@@ -1,11 +1,6 @@
 name: Session quality
 on:
   workflow_dispatch:
-    inputs:
-      source_dependencies:
-        description: Test the pinned source dependencies
-        type: boolean
-        default: false
   push:
     branches: [main, 'audit/**']
   pull_request:
@@ -29,26 +24,11 @@ jobs:
           coverage: xdebug
           tools: composer:v2
       - run: composer validate --strict
-      - name: Install pinned source dependencies on request
-        if: github.event_name == 'workflow_dispatch' && inputs.source_dependencies
-        shell: bash
-        run: bash tools/install-audit-dependencies.sh
-      - name: Add official GitHub repositories for stable Componenta releases
-        if: github.event_name != 'workflow_dispatch' || !inputs.source_dependencies
-        shell: bash
-        run: |
-          composer config repositories.file-reader vcs https://github.com/componenta/file-reader.git
-          composer config repositories.file-writer vcs https://github.com/componenta/file-writer.git
-          composer config repositories.resource-stream-reader vcs https://github.com/componenta/resource-stream-reader.git
-          composer config repositories.resource-stream-writer vcs https://github.com/componenta/resource-stream-writer.git
-          composer config repositories.http-cookie vcs https://github.com/componenta/http-cockie.git
-          composer config repositories.random-token vcs https://github.com/componenta/random-token.git
-      - if: (github.event_name != 'workflow_dispatch' || !inputs.source_dependencies) && matrix.php == '8.4'
+      - if: matrix.php == '8.4'
         run: composer update --no-interaction --prefer-dist --no-progress --prefer-lowest --prefer-stable
-      - if: (github.event_name != 'workflow_dispatch' || !inputs.source_dependencies) && matrix.php == '8.5'
+      - if: matrix.php == '8.5'
         run: composer update --no-interaction --prefer-dist --no-progress
-      - if: github.event_name != 'workflow_dispatch' || !inputs.source_dependencies
-        run: composer audit --locked
+      - run: composer audit --locked
       - run: composer check-platform-reqs
       - run: composer test
       - if: runner.os == 'Linux'
