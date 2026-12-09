@@ -48,10 +48,5 @@
         "test": "@php vendor/bin/phpunit",
         "test-coverage": "@php vendor/bin/phpunit --coverage-text",
         "analyse": "@php vendor/bin/phpstan analyse src --level=max --no-progress"
-    },
-    "extra": {
-        "branch-alias": {
-            "dev-fix/session-deep-audit-2026-11-29": "2.0.x-dev"
-        }
     }
 }

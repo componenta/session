@@ -7,7 +7,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [main, fix/session-deep-audit-2026-11-29, refactor/shared-clock-2026-11-29, 'audit/**']
+    branches: [main, 'audit/**']
   pull_request:
 permissions:
   contents: read
