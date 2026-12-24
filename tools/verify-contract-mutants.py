@@ -16,7 +16,7 @@ def run_suite():
         report = Path(tmp) / "junit.xml"
         process = subprocess.run(
             ["php", "-d", "opcache.enable_cli=0", "vendor/bin/phpunit",
-             "--do-not-cache-result", "--log-junit", str(report)],
+             "--cache-directory", str(Path(tmp) / "cache"), "--log-junit", str(report)],
             cwd=ROOT, env={**os.environ, "XDEBUG_MODE": "off"},
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, timeout=120,
@@ -42,7 +42,9 @@ def main():
     for name, relative, before, after in MUTANTS:
         path = ROOT / relative
         original = path.read_bytes()
-        old, new = before.encode(), after.encode()
+        newline = b"\r\n" if b"\r\n" in original else b"\n"
+        old = before.encode().replace(b"\n", newline)
+        new = after.encode().replace(b"\n", newline)
         if original.count(old) != 1:
             raise RuntimeError("Mutation anchor changed: " + name)
         try:
