@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Session\Tests;
 
+use Componenta\Clock\FrozenClock;
 use Componenta\Http\Cookie\CookieHeaderLimits;
 use Componenta\Session\Cookie\SessionCookieManager;
 use Componenta\Http\Cookie\SameSite;
@@ -101,20 +102,25 @@ final class SessionCookieManagerTest extends TestCase
         yield ['sid', '/', '', true, SameSite::Lax, -1];
     }
 
-    public function testBoundsSessionIdentifiersAndSupportsExplicitLegacyMigration(): void
+    public function testCookieLimitAppliesToDecodedBytesAndPreservesLiteralPlus(): void
     {
         $manager = new SessionCookieManager(maxIdBytes: 4);
         $request = (new ServerRequest('GET', '/'))->withHeader('Cookie', 'sid=a+b');
         self::assertSame('a+b', $manager->read($request, 'sid')?->value);
-        $legacy = new SessionCookieManager(legacyFormEncodedValues: true);
-        self::assertSame('a b', $legacy->read($request, 'sid')?->value);
-        self::assertSame('a+b', $legacy->read($request->withHeader('Cookie', 'sid=a%2Bb'), 'sid')?->value);
+        self::assertSame('a+b ', $manager->read($request->withHeader('Cookie', 'sid=a%2Bb%20'), 'sid')?->value);
         self::assertNull($manager->read($request->withHeader('Cookie', 'sid=12345'), 'sid'));
-        self::assertSame('a+b', $legacy->read(
-            (new ServerRequest('GET', '/'))->withCookieParams(['sid' => 'a+b']), 'sid'
-        )?->value);
         $this->expectException(InvalidArgumentException::class);
         $manager->write(new Response(), new SessionId('12345'), new SessionCookieOptions(name: 'sid'));
+    }
+
+    public function testCookieManagerUsesClockWithCustomLimits(): void
+    {
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $manager = new SessionCookieManager(new CookieHeaderLimits(maxBytes: 16), 4, $clock);
+        $response = $manager->write(new Response(), new SessionId('a+b '), new SessionCookieOptions(name: 'sid', lifetime: 60));
+
+        self::assertStringStartsWith('sid=a%2Bb%20;', $response->getHeaderLine('Set-Cookie'));
+        self::assertStringContainsString('Expires=Tue, 01 Jan 2030 00:01:00 GMT', $response->getHeaderLine('Set-Cookie'));
     }
 
     public function testReadsRawCookieOnceAndRejectsDuplicateFields(): void
@@ -126,6 +132,8 @@ final class SessionCookieManagerTest extends TestCase
         self::assertSame('a%2Bb+', $manager->read($request, 'sid')?->value);
         self::assertNull($manager->read($request->withAddedHeader('Cookie', 'sid=duplicate'), 'sid'));
         self::assertNull($manager->read($request->withHeader('Cookie', 'sid=%00'), 'sid'));
+        self::assertNull($manager->read($request->withHeader('Cookie', 'sid='), 'sid'));
+        self::assertNull($manager->read($request->withHeader('Cookie', 'sid=a%7Fb'), 'sid'));
         self::assertNull($manager->read($request->withHeader('Cookie', 'other=x'), 'sid'));
     }
 

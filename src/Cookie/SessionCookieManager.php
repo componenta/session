@@ -6,7 +6,6 @@ namespace Componenta\Session\Cookie;
 
 use Componenta\Clock\Clock;
 use Componenta\Http\Cookie\CookieHeaderLimits;
-use Componenta\Http\Cookie\Psr7\RequestCookies;
 use Componenta\Http\Cookie\Psr7\ResponseCookies;
 use Componenta\Http\Cookie\Psr7\ServerRequestCookies;
 use Componenta\Session\SessionCookieOptions;
@@ -21,7 +20,6 @@ final class SessionCookieManager implements SessionCookieManagerInterface
     public function __construct(
         private readonly CookieHeaderLimits $limits = new CookieHeaderLimits(),
         private readonly int $maxIdBytes = SessionIdGenerator::MAX_BYTES * 2,
-        private readonly bool $legacyFormEncodedValues = false,
         private readonly ClockInterface $clock = new Clock(),
     ) {
         if ($maxIdBytes < 1 || $maxIdBytes > SessionId::MAX_BYTES) {
@@ -32,12 +30,7 @@ final class SessionCookieManager implements SessionCookieManagerInterface
     public function read(ServerRequestInterface $request, string $cookieName): ?SessionId
     {
         try {
-            if ($this->legacyFormEncodedValues && $request->getHeader('Cookie') !== []) {
-                $pair = RequestCookies::get($request, $cookieName, $this->limits);
-                $value = $pair === null ? null : urldecode($pair->value);
-            } else {
-                $value = ServerRequestCookies::get($request, $cookieName, $this->limits);
-            }
+            $value = ServerRequestCookies::get($request, $cookieName, $this->limits);
         } catch (\InvalidArgumentException) {
             return null;
         }

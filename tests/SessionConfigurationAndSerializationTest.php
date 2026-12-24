@@ -72,6 +72,7 @@ final class SessionConfigurationAndSerializationTest extends TestCase
 
     public static function invalidPayloads(): iterable
     {
+        yield [''];
         yield ['not serialized'];
         yield ['a:0:{}trailing'];
         yield ['b:0;'];
@@ -103,9 +104,10 @@ final class SessionConfigurationAndSerializationTest extends TestCase
         new PhpSerializer($allowedClasses, $depth);
     }
 
-    public function testReadsLegacyEmptyPhpSessionData(): void
+    public function testEmptyPhpSessionArrayRoundTrips(): void
     {
-        self::assertSame([], (new PhpSerializer())->unserialize(''));
+        $serializer = new PhpSerializer();
+        self::assertSame([], $serializer->unserialize($serializer->serialize([])));
     }
 
     public function testRejectsPayloadsExceedingTheConfiguredEncodeDepth(): void

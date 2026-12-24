@@ -51,10 +51,6 @@ final readonly class PhpSerializer implements SessionSerializerInterface
 
     public function unserialize(#[\SensitiveParameter] string $data): array
     {
-        if ($data === '') {
-            return [];
-        }
-
         try {
             $result = $this->checked(fn (): mixed => unserialize($data, [
                 'allowed_classes' => $this->allowedClasses,

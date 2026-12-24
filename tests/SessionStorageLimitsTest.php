@@ -62,15 +62,19 @@ final class SessionStorageLimitsTest extends TestCase
         }
     }
 
-    public function testOversizedLegacyRecordIsRejectedRatherThanTruncated(): void
+    public function testReadingWithALowerLimitRejectsOversizedRecordWithoutTruncation(): void
     {
         $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
         $storage = new FileSessionStorage($this->directory, clock: $clock, maxPayloadBytes: 4);
-        $path = $this->directory . '/sess_~' . hash('sha256', 'old');
-        file_put_contents($path, '12345');
-        touch($path, $clock->now()->getTimestamp() + 60);
-        $this->expectException(StorageException::class);
-        $storage->read(new SessionId('old'));
+        $writer = new FileSessionStorage($this->directory, clock: $clock, maxPayloadBytes: 5);
+        $id = new SessionId('old');
+        $writer->write($id, '12345', 60);
+        try {
+            $storage->read($id);
+            self::fail('Oversized payload accepted.');
+        } catch (StorageException) {
+            self::assertSame('12345', $writer->read($id));
+        }
     }
 
     public function testSymbolicLinkIsNotInterpretedAsAnAbsentSession(): void

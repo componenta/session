@@ -233,8 +233,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
 
     private function readRecord(string $path): ?SessionRecord
     {
-        $stat = $this->liveStat($path);
-        if ($stat === null) {
+        if ($this->liveStat($path) === null) {
             return null;
         }
 
@@ -245,11 +244,7 @@ final readonly class FileSessionStorage implements VersionedSessionStorageInterf
         }
 
         if (!str_starts_with($raw, self::MAGIC)) {
-            // Legacy files store the raw payload and an absolute expiry in mtime.
-            // The first versioned write migrates the file in place.
-            $revision = 'legacy:' . hash('sha256', $stat['dev'] . ':' . $stat['ino'] . ':' . $stat['mtime'] . ':' . $raw);
-            $this->assertPayloadSize($raw);
-            return new SessionRecord($raw, $revision);
+            throw new StorageException('Invalid versioned session record.');
         }
 
         $offset = strlen(self::MAGIC);

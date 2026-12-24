@@ -97,8 +97,10 @@ JsonSerializer accepts arrays and JSON-compatible scalar values. It rejects
 objects, resources, invalid UTF-8, nonfinite floats, recursive or overly
 deep data. References are not preserved. The serializer limits encoded and
 incoming JSON bytes (maxBytes, 1 MiB by default), and bounds shared-array
-expansion before encoding. Configure serializer and storage limits together. PhpSerializer is an explicit
-trusted-data compatibility option; object classes are disabled by default,
+expansion before encoding. Configure serializer and storage limits together.
+PhpSerializer is an explicit option for trusted PHP data. The empty array
+is encoded as `a:0:{}`. An empty input string raises SerializationException.
+Object classes are disabled by default,
 but PHP unserialize() remains unsafe for untrusted input, even with an
 allowlist. Do not automatically fall back from JSON to PHP serialization.
 
@@ -121,7 +123,10 @@ stateful middleware.
 
 ## Upgrade from 1.x / earlier audit revisions
 
-- Switch all workers together. Old writers cannot read the new versioned format.
+- Switch all workers together. FileSessionStorage requires a versioned record
+  even at a hashed path. Reading an unversioned record raises StorageException
+  and leaves the file intact. If such files are still live, migrate them offline
+  before switching. Keep the payload and original expiry when adding a revision.
 - New file names are always sess_~ followed by SHA-256 of the ID. Old raw-ID
   filenames are not looked up or collected. Invalidate/reissue sessions and
   securely remove old files offline, or explicitly migrate them while stopped.
@@ -129,9 +134,11 @@ stateful middleware.
 - The default serializer changed to JSON. Existing PHP payloads must be
   migrated offline or invalidated; explicitly configure PhpSerializer only
   when the backing store is trusted and PHP data types are required.
-- Cookie name changed from Componenta_SESSID to __Host-id. Use an explicit
-  legacy name if migration requires it. Persistent cookies are no longer
-  refreshed on every request.
+- The default cookie name is now `__Host-id`. The constructor takes
+  `SessionCookieManager($limits, $maxIdBytes, $clock)`. Remove the
+  `legacyFormEncodedValues` argument. A literal `+` stays a plus, and a
+  space is encoded as `%20`. Parsed PSR-7 values are already decoded.
+  Persistent cookies are no longer refreshed on every request.
 - Native/nonversioned backends no longer satisfy the manager. Implement the
   versioned contract; do not simulate atomicity with separate read/write calls.
 - regenerate() no longer accepts deleteOld; old credentials are always

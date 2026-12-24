@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Componenta\Session\Tests;
 
 use Componenta\Clock\FrozenClock;
+use Componenta\Session\Exception\StorageException;
 use Componenta\Session\SessionId;
 use Componenta\Session\Storage\ArraySessionStorage;
 use Componenta\Session\Storage\FileSessionStorage;
@@ -96,7 +97,7 @@ final class VersionedSessionStorageTest extends TestCase
         self::assertSame('new', $storage->read($id));
     }
 
-    public function testFileStorageReadsAndMigratesLegacyPayloadAtHashedPath(): void
+    public function testFileWithoutRevisionIsRejectedAndLeftIntact(): void
     {
         $clock = new FrozenClock('2030-01-01', 'UTC');
         $storage = new FileSessionStorage($this->directory, clock: $clock);
@@ -104,12 +105,13 @@ final class VersionedSessionStorageTest extends TestCase
         file_put_contents($path, 'legacy payload');
         touch($path, $clock->now()->getTimestamp() + 60);
         $id = new SessionId('abc');
-        $record = $storage->readVersioned($id);
-        self::assertNotNull($record);
-        self::assertSame('legacy payload', $record->data);
-        self::assertNotNull($storage->compareAndWrite($id, $record->revision, "new\0payload", $clock->now()->getTimestamp() + 60));
-        self::assertSame("new\0payload", $storage->read($id));
-        self::assertNull($storage->compareAndWrite($id, $record->revision, 'stale', $clock->now()->getTimestamp() + 60));
+        try {
+            $storage->readVersioned($id);
+            self::fail('A record without a revision was accepted.');
+        } catch (StorageException) {
+            self::assertSame('legacy payload', file_get_contents($path));
+            self::assertSame($clock->now()->getTimestamp() + 60, filemtime($path));
+        }
     }
 
     public function testIndependentFileStorageInstancesShareRevisions(): void

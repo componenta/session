@@ -14,7 +14,7 @@ final class NativeSessionHandlerTest extends TestCase
 {
     public function testDoesNotClaimSessionStorageGuaranteesAndClosesEachOperation(): void
     {
-        $native = $this->createMock(\SessionHandlerInterface::class);
+        $native = $this->createMock(\SessionHandler::class);
         $native->expects(self::exactly(2))->method('open')->willReturn(true);
         $native->expects(self::exactly(2))->method('close')->willReturn(true);
         $native->expects(self::once())->method('write')->with('abc', 'data')->willReturn(true);
@@ -27,7 +27,7 @@ final class NativeSessionHandlerTest extends TestCase
 
     public function testFailedReadStillClosesHandler(): void
     {
-        $native = $this->createMock(\SessionHandlerInterface::class);
+        $native = $this->createMock(\SessionHandler::class);
         $native->expects(self::once())->method('open')->willReturn(true);
         $native->expects(self::once())->method('close')->willReturn(true);
         $native->expects(self::once())->method('read')->willReturn(false);
@@ -37,7 +37,7 @@ final class NativeSessionHandlerTest extends TestCase
 
     public function testCloseFailurePreventsReusingTheHandler(): void
     {
-        $native = $this->createMock(\SessionHandlerInterface::class);
+        $native = $this->createMock(\SessionHandler::class);
         $native->expects(self::once())->method('open')->willReturn(true);
         $native->expects(self::once())->method('write')->with('abc', 'data')->willReturn(true);
         $native->expects(self::once())->method('close')->willReturn(false);
@@ -58,7 +58,7 @@ final class NativeSessionHandlerTest extends TestCase
 
     public function testReadAbsenceAndGarbageCollectionZeroAreNotFailures(): void
     {
-        $native = $this->createMock(\SessionHandlerInterface::class);
+        $native = $this->createMock(\SessionHandler::class);
         $native->expects(self::exactly(3))->method('open')->willReturn(true);
         $native->expects(self::exactly(3))->method('close')->willReturn(true);
         $native->expects(self::once())->method('read')->with('abc')->willReturn('');
@@ -74,7 +74,7 @@ final class NativeSessionHandlerTest extends TestCase
 
     public function testOpenFailureDoesNotExecuteOrCloseTheOperation(): void
     {
-        $native = $this->createMock(\SessionHandlerInterface::class);
+        $native = $this->createMock(\SessionHandler::class);
         $native->expects(self::once())->method('open')->willReturn(false);
         $native->expects(self::never())->method('read');
         $native->expects(self::never())->method('close');
@@ -84,7 +84,7 @@ final class NativeSessionHandlerTest extends TestCase
 
     public function testOperationFailureWithSuccessfulCloseAllowsRetry(): void
     {
-        $native = $this->createMock(\SessionHandlerInterface::class);
+        $native = $this->createMock(\SessionHandler::class);
         $native->expects(self::exactly(2))->method('open')->willReturn(true);
         $native->expects(self::exactly(2))->method('close')->willReturn(true);
         $native->expects(self::exactly(2))->method('gc')->with(60)->willReturnOnConsecutiveCalls(false, 2);
