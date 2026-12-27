@@ -8,6 +8,7 @@ use Componenta\Session\Exception\StorageException;
 use Componenta\Session\SessionId;
 use Componenta\Session\Storage\NativeSessionHandler;
 use Componenta\Session\Storage\SessionStorageInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 final class NativeSessionHandlerTest extends TestCase
@@ -33,6 +34,77 @@ final class NativeSessionHandlerTest extends TestCase
         $native->expects(self::once())->method('read')->willReturn(false);
         $this->expectException(StorageException::class);
         (new NativeSessionHandler($native))->read(new SessionId('abc'));
+    }
+
+    #[DataProvider('failedWrites')]
+    public function testARejectedMutationClosesTheHandler(string $method): void
+    {
+        $native = $this->createMock(\SessionHandler::class);
+        $native->expects(self::once())->method('open')->willReturn(true);
+        $native->expects(self::once())->method('close')->willReturn(true);
+        $native->expects(self::once())->method($method)->willReturn(false);
+        $id = new SessionId('abc');
+        $adapter = new NativeSessionHandler($native);
+
+        $this->expectException(StorageException::class);
+        match ($method) {
+            'write' => $adapter->write($id, 'data'),
+            'destroy' => $adapter->destroy($id),
+        };
+    }
+
+    /** @return iterable<string,array{string}> */
+    public static function failedWrites(): iterable
+    {
+        yield 'write' => ['write'];
+        yield 'destroy' => ['destroy'];
+    }
+
+    public function testInvalidGarbageCollectionLifetimeNeverOpensTheHandler(): void
+    {
+        $native = $this->createMock(\SessionHandler::class);
+        $native->expects(self::never())->method('open');
+
+        $this->expectException(\InvalidArgumentException::class);
+        (new NativeSessionHandler($native))->gc(0);
+    }
+
+    public function testSimultaneousOperationAndCloseFailuresRetainTheOperationCause(): void
+    {
+        $fault = new \RuntimeException('Native read failed');
+        $native = $this->createMock(\SessionHandler::class);
+        $native->expects(self::once())->method('open')->willReturn(true);
+        $native->expects(self::once())->method('read')->willThrowException($fault);
+        $native->expects(self::once())->method('close')->willReturn(false);
+        $adapter = new NativeSessionHandler($native);
+
+        try {
+            $adapter->read(new SessionId('abc'));
+            self::fail('Both failures were hidden.');
+        } catch (StorageException $failure) {
+            self::assertSame('Native session operation and close both failed.', $failure->getMessage());
+            self::assertSame($fault, $failure->getPrevious());
+        }
+    }
+
+    public function testCallbackCannotReenterTheSameHandler(): void
+    {
+        $native = $this->createMock(\SessionHandler::class);
+        $native->expects(self::once())->method('open')->willReturn(true);
+        $native->expects(self::once())->method('close')->willReturn(true);
+        $adapter = new NativeSessionHandler($native);
+        $id = new SessionId('abc');
+        $native->expects(self::once())->method('read')->willReturnCallback(static function () use ($adapter, $id): string {
+            try {
+                $adapter->read($id);
+                self::fail('A native session operation was allowed to reenter.');
+            } catch (StorageException $failure) {
+                self::assertSame('Native session handler is already in use.', $failure->getMessage());
+            }
+            return 'available';
+        });
+
+        self::assertSame('available', $adapter->read($id));
     }
 
     public function testCloseFailurePreventsReusingTheHandler(): void

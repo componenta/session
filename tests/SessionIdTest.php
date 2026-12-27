@@ -13,6 +13,13 @@ use PHPUnit\Framework\TestCase;
 
 final class SessionIdTest extends TestCase
 {
+    public function testStringValueAndRedactedDiagnosticsRemainDistinct(): void
+    {
+        $id = new SessionId('stored-session-id');
+
+        self::assertSame('stored-session-id', (string) $id);
+        self::assertSame(['value' => '[redacted]'], $id->__debugInfo());
+    }
     public function testStoresStringValueAndComparesIds(): void
     {
         $id = new SessionId('abc');

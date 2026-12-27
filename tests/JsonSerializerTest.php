@@ -11,6 +11,21 @@ use PHPUnit\Framework\TestCase;
 
 final class JsonSerializerTest extends TestCase
 {
+    #[DataProvider('invalidCapacity')]
+    public function testRejectsInvalidJsonLimits(int $maxDepth, int $maxBytes): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        new JsonSerializer($maxDepth, $maxBytes);
+    }
+
+    /** @return iterable<string,array{int,int}> */
+    public static function invalidCapacity(): iterable
+    {
+        yield 'depth below minimum' => [0, 100];
+        yield 'depth above maximum' => [513, 100];
+        yield 'cannot fit an empty array' => [1, 1];
+    }
+
     public function testRoundTripPreservesSupportedScalarTypesAndNestedArrays(): void
     {
         $serializer = new JsonSerializer();

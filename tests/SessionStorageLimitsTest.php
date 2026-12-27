@@ -9,6 +9,7 @@ use Componenta\Session\Exception\StorageException;
 use Componenta\Session\SessionId;
 use Componenta\Session\Storage\ArraySessionStorage;
 use Componenta\Session\Storage\FileSessionStorage;
+use Componenta\Session\Storage\SessionRecord;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -28,6 +29,20 @@ final class SessionStorageLimitsTest extends TestCase
             unlink($path);
         }
         rmdir($this->directory);
+    }
+
+    public function testSessionRecordRequiresARevision(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Session revision must not be empty.');
+        new SessionRecord('payload', '');
+    }
+
+    public function testSessionRecordDiagnosticsExcludeTheStoredPayload(): void
+    {
+        $record = new SessionRecord('private payload', 'example-revision');
+
+        self::assertSame(['data' => '[redacted]', 'revision' => 'example-revision'], $record->__debugInfo());
     }
 
     public static function backends(): iterable
@@ -74,6 +89,64 @@ final class SessionStorageLimitsTest extends TestCase
             self::fail('Oversized payload accepted.');
         } catch (StorageException) {
             self::assertSame('12345', $writer->read($id));
+        }
+    }
+
+    #[DataProvider('backends')]
+    public function testNonPositiveGarbageCollectionLifetimePreservesRecords(bool $file): void
+    {
+        $storage = $file ? new FileSessionStorage($this->directory) : new ArraySessionStorage();
+        $id = new SessionId('retained');
+        $storage->write($id, 'value', 60);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('GC lifetime must be positive.');
+        try {
+            $storage->gc(0);
+        } finally {
+            self::assertSame('value', $storage->read($id));
+        }
+    }
+
+    #[DataProvider('backends')]
+    public function testOverflowingTtlPreservesExistingRecord(bool $file): void
+    {
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $storage = $file ? new FileSessionStorage($this->directory, clock: $clock) : new ArraySessionStorage($clock);
+        $id = new SessionId('retained');
+        $storage->write($id, 'value', 60);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Session TTL is outside the supported range.');
+        try {
+            $storage->write($id, 'replacement', PHP_INT_MAX);
+        } finally {
+            self::assertSame('value', $storage->read($id));
+        }
+    }
+
+    public function testArrayStorageRequiresPositiveCapacity(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Session payload limit must be positive.');
+        new ArraySessionStorage(maxPayloadBytes: 0);
+    }
+
+    public function testArrayStorageCannotRotateToTheSameId(): void
+    {
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $storage = new ArraySessionStorage($clock);
+        $id = new SessionId('retained');
+        $storage->write($id, 'value', 60);
+        $record = $storage->readVersioned($id);
+        self::assertNotNull($record);
+
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage('Session rotation requires distinct IDs.');
+        try {
+            $storage->rotate($id, $record->revision, new SessionId('retained'), 'replacement', $clock->now()->getTimestamp() + 60);
+        } finally {
+            self::assertEquals($record, $storage->readVersioned($id));
         }
     }
 
