@@ -18,6 +18,12 @@ use Componenta\Stdlib\FileWriter;
 use Componenta\Stdlib\RandomToken;
 use Psr\Clock\ClockInterface;
 
+use function max;
+use function preg_match;
+use function str_contains;
+use function str_starts_with;
+use function substr;
+
 /**
  * Local regular files in an application-private directory.
  * All cooperating processes must use the same locking and storage format.

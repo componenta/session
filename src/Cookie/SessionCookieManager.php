@@ -15,6 +15,8 @@ use Psr\Clock\ClockInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
+use function preg_match;
+
 final class SessionCookieManager implements SessionCookieManagerInterface
 {
     public function __construct(

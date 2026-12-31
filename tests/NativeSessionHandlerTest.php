@@ -33,6 +33,7 @@ final class NativeSessionHandlerTest extends TestCase
         $native->expects(self::once())->method('close')->willReturn(true);
         $native->expects(self::once())->method('read')->willReturn(false);
         $this->expectException(StorageException::class);
+        $this->expectExceptionMessage('Failed to read session.');
         (new NativeSessionHandler($native))->read(new SessionId('abc'));
     }
 
@@ -47,6 +48,7 @@ final class NativeSessionHandlerTest extends TestCase
         $adapter = new NativeSessionHandler($native);
 
         $this->expectException(StorageException::class);
+        $this->expectExceptionMessage("Failed to $method session.");
         match ($method) {
             'write' => $adapter->write($id, 'data'),
             'destroy' => $adapter->destroy($id),
@@ -152,6 +154,38 @@ final class NativeSessionHandlerTest extends TestCase
         $native->expects(self::never())->method('close');
         $this->expectException(StorageException::class);
         (new NativeSessionHandler($native))->read(new SessionId('abc'));
+    }
+
+    public function testThrownReadFailureRetainsItsCauseAndAllowsRetryAfterClose(): void
+    {
+        $cause = new \RuntimeException('Temporary read failure');
+        $native = $this->createStub(\SessionHandler::class);
+        $native->method('open')->willReturn(true);
+        $native->method('close')->willReturn(true);
+        $native->method('read')->willReturnOnConsecutiveCalls($this->throwException($cause), 'available');
+        $adapter = new NativeSessionHandler($native);
+        $id = new SessionId('abc');
+
+        try {
+            $adapter->read($id);
+            self::fail('The failed read was accepted.');
+        } catch (StorageException $failure) {
+            self::assertSame($cause, $failure->getPrevious());
+        }
+        self::assertSame('available', $adapter->read($id));
+    }
+
+    public function testNativeCollectionAcceptsOneSecondAndRejectsNegativeCounts(): void
+    {
+        $native = $this->createStub(\SessionHandler::class);
+        $native->method('open')->willReturn(true);
+        $native->method('close')->willReturn(true);
+        $native->method('gc')->willReturnOnConsecutiveCalls(1, -1);
+        $adapter = new NativeSessionHandler($native);
+
+        self::assertSame(1, $adapter->gc(1));
+        $this->expectException(StorageException::class);
+        $adapter->gc(1);
     }
 
     public function testOperationFailureWithSuccessfulCloseAllowsRetry(): void

@@ -65,6 +65,16 @@ final class SessionCookieManagerTest extends TestCase
         ], $headers);
     }
 
+    public function testBothInclusiveIdLengthLimitsAllowReadingAnExactFit(): void
+    {
+        foreach ([1, SessionId::MAX_BYTES] as $limit) {
+            $value = str_repeat('a', $limit);
+            $manager = new SessionCookieManager(maxIdBytes: $limit);
+            $request = (new ServerRequest('GET', '/'))->withCookieParams(['sid' => $value]);
+            self::assertSame($value, $manager->read($request, 'sid')?->value);
+        }
+    }
+
     public function testReadsPsrCookieParamsWithoutDecodingTwice(): void
     {
         $request = (new ServerRequest('GET', '/'))->withCookieParams(['sid' => 'a+b c']);
@@ -102,6 +112,19 @@ final class SessionCookieManagerTest extends TestCase
         yield ['sid', '/', '', true, SameSite::Lax, -1];
     }
 
+    public static function invalidIdLimits(): iterable
+    {
+        yield 'empty identifier' => [0];
+        yield 'larger than the session ID contract' => [SessionId::MAX_BYTES + 1];
+    }
+
+    #[DataProvider('invalidIdLimits')]
+    public function testRejectsUnsupportedCookieIdLimits(int $limit): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        new SessionCookieManager(maxIdBytes: $limit);
+    }
+
     public function testCookieLimitAppliesToDecodedBytesAndPreservesLiteralPlus(): void
     {
         $manager = new SessionCookieManager(maxIdBytes: 4);
@@ -111,6 +134,15 @@ final class SessionCookieManagerTest extends TestCase
         self::assertNull($manager->read($request->withHeader('Cookie', 'sid=12345'), 'sid'));
         $this->expectException(InvalidArgumentException::class);
         $manager->write(new Response(), new SessionId('12345'), new SessionCookieOptions(name: 'sid'));
+    }
+
+    public function testDefaultCookieLimitFitsOneMaximumLengthGeneratedId(): void
+    {
+        $manager = new SessionCookieManager();
+        $request = new ServerRequest('GET', '/');
+        $maximum = str_repeat('a', 512);
+        self::assertSame($maximum, $manager->read($request->withCookieParams(['sid' => $maximum]), 'sid')?->value);
+        self::assertNull($manager->read($request->withCookieParams(['sid' => $maximum . 'b']), 'sid'));
     }
 
     public function testCookieManagerUsesClockWithCustomLimits(): void

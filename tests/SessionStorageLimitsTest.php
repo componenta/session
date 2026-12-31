@@ -125,11 +125,64 @@ final class SessionStorageLimitsTest extends TestCase
         }
     }
 
+    public function testDefaultArrayPayloadLimitIsOneMiBInclusive(): void
+    {
+        $storage = new ArraySessionStorage();
+        $id = new SessionId('payload');
+        $value = str_repeat('a', 1048576);
+        $storage->write($id, $value, 60);
+
+        try {
+            $storage->write($id, $value . 'b', 60);
+            self::fail('An oversized payload replaced the previous record.');
+        } catch (StorageException) {
+            self::assertSame($value, $storage->read($id));
+        }
+    }
+
+    public function testReadingAnExpiredRecordRemovesItFromTheArraySnapshot(): void
+    {
+        $clock = new FrozenClock('2030-01-01', 'UTC');
+        $storage = new ArraySessionStorage($clock, maxPayloadBytes: 1);
+        $id = new SessionId('short');
+        $storage->write($id, 'x', 1);
+        self::assertSame('x', $storage->read($id));
+        $clock->advance('+1 second');
+
+        self::assertNull($storage->read($id));
+        self::assertSame([], $storage->all());
+    }
+
     public function testArrayStorageRequiresPositiveCapacity(): void
     {
         $this->expectException(\InvalidArgumentException::class);
         $this->expectExceptionMessage('Session payload limit must be positive.');
         new ArraySessionStorage(maxPayloadBytes: 0);
+    }
+
+    public function testArrayStorageCanRepresentTheLastIntegerTimestamp(): void
+    {
+        $clock = new FrozenClock('1970-01-01T00:00:01Z', 'UTC');
+        $storage = new ArraySessionStorage($clock);
+        $id = new SessionId('until-the-limit');
+
+        $storage->write($id, 'x', PHP_INT_MAX - 1);
+
+        self::assertSame(PHP_INT_MAX, $storage->all()['until-the-limit']['expires']);
+    }
+
+    public function testFileCollectionPreservesUnrelatedFilesWithTheSessionPrefix(): void
+    {
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $storage = new FileSessionStorage($this->directory, prefix: 'test_', clock: $clock);
+        $other = $this->directory . '/test_notes';
+        file_put_contents($other, 'keep');
+        touch($other, $clock->now()->getTimestamp());
+        $storage->write(new SessionId('expired'), 'remove', 1);
+        $clock->advance('+1 second');
+
+        self::assertSame(1, $storage->gc(60));
+        self::assertSame('keep', file_get_contents($other));
     }
 
     public function testArrayStorageCannotRotateToTheSameId(): void

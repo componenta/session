@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Componenta\Session\Tests;
 
+use Componenta\Clock\FrozenClock;
 use Componenta\Session\Middleware\SessionMiddleware;
 use Componenta\Session\SessionConfig;
 use Componenta\Session\SessionCookieOptions;
+use Componenta\Session\SessionId;
 use Componenta\Session\SessionManager;
 use Componenta\Session\Storage\ArraySessionStorage;
 use Nyholm\Psr7\Response;
@@ -27,6 +29,21 @@ final class SessionMiddlewareCookieLifecycleTest extends TestCase
                 return new Response();
             }
         };
+    }
+
+    public function testGuaranteedCollectionRemovesOnlyExpiredRecordsDuringARequest(): void
+    {
+        $clock = new FrozenClock('2030-01-01', 'UTC');
+        $storage = new ArraySessionStorage($clock);
+        $storage->write(new SessionId('expired'), 'old', 1);
+        $storage->write(new SessionId('active'), 'live', 60);
+        $clock->advance('+1 second');
+        $manager = new SessionManager($storage, config: new SessionConfig(gcProbability: 100), clock: $clock);
+
+        (new SessionMiddleware($manager))->process(new ServerRequest('GET', '/'), $this->handler());
+
+        self::assertArrayNotHasKey('expired', $storage->all());
+        self::assertSame('live', $storage->read(new SessionId('active')));
     }
 
     public function testExistingSessionIsSavedWithoutReissuingItsCookie(): void

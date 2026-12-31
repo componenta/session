@@ -6,6 +6,8 @@ namespace Componenta\Session;
 
 use Componenta\Session\Exception\InvalidSessionIdException;
 
+use function preg_match;
+
 final readonly class SessionId implements \Stringable
 {
     public const int MAX_BYTES = 4096;

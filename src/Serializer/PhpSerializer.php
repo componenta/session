@@ -6,6 +6,8 @@ namespace Componenta\Session\Serializer;
 
 use Componenta\Session\Exception\SerializationException;
 
+use function str_contains;
+
 /**
  * PHP serialization for trusted server-side data. Object restoration is
  * disabled by default; explicit allowed classes are a trust decision.

@@ -71,6 +71,38 @@ final class FileSessionStorageLockTest extends TestCase
         self::assertSame('committed', $storage->read($id));
     }
 
+    public function testBusyRecordCannotBeOverwrittenOrDeletedUntilReleased(): void
+    {
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $storage = new FileSessionStorage($this->directory, clock: $clock, lockWaitMilliseconds: 0);
+        $id = new SessionId('busy');
+        $deadline = $clock->now()->getTimestamp() + 60;
+        $revision = $storage->compareAndWrite($id, null, 'original', $deadline);
+        self::assertNotNull($revision);
+
+        $handle = $this->hold($id);
+        try {
+            foreach ([
+                fn () => $storage->compareAndWrite($id, $revision, 'replacement', $deadline),
+                fn () => $storage->destroy($id),
+            ] as $write) {
+                try {
+                    $write();
+                    self::fail('A writer ignored the lock on the record.');
+                } catch (StorageLockTimeoutException) {
+                    continue;
+                }
+            }
+        } finally {
+            fclose($handle);
+        }
+
+        self::assertSame($revision, $storage->readVersioned($id)?->revision);
+        self::assertSame('original', $storage->read($id));
+        $storage->destroy($id);
+        self::assertFalse($storage->exists($id));
+    }
+
     public function testRotationReleasesFirstStripeIfSecondIsBusy(): void
     {
         $storage = new FileSessionStorage($this->directory, lockWaitMilliseconds: 0);

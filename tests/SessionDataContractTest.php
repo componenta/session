@@ -54,6 +54,18 @@ final class SessionDataContractTest extends TestCase
         }
     }
 
+    public function testSignedCounterStepsCanReachEitherIntegerLimit(): void
+    {
+        $data = new SessionData(['up' => PHP_INT_MAX - 2, 'down' => PHP_INT_MIN + 2]);
+        self::assertSame(PHP_INT_MAX, $data->increment('up', 2));
+        self::assertSame(PHP_INT_MIN, $data->increment('down', -2));
+
+        $data->set('up', PHP_INT_MAX - 2);
+        $data->set('down', PHP_INT_MIN + 2);
+        self::assertSame(PHP_INT_MAX, $data->decrement('up', -2));
+        self::assertSame(PHP_INT_MIN, $data->decrement('down', 2));
+    }
+
     public function testTypedMissingValueRaisesTheMissingAttributeError(): void
     {
         $this->expectException(AttributeNotFoundException::class);
@@ -104,6 +116,22 @@ final class SessionDataContractTest extends TestCase
         }
     }
 
+    /** @return iterable<string, array{array<string, mixed>}> */
+    public static function malformedSessionData(): iterable
+    {
+        yield 'non-array attributes' => [['_attributes' => false, '_flash' => []]];
+        yield 'missing flashes' => [['_attributes' => []]];
+        yield 'scalar flash group' => [['_attributes' => [], '_flash' => ['notice' => 'saved']]];
+        yield 'sparse flash list' => [['_attributes' => [], '_flash' => ['notice' => [1 => 'saved']]]];
+    }
+
+    #[DataProvider('malformedSessionData')]
+    public function testRestoringMalformedDataFailsWithoutDroppingInvalidFields(array $stored): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        SessionData::fromArray($stored);
+    }
+
     public function testCollectionViewsAndClearRespectAttributeAndFlashBoundaries(): void
     {
         $data = new SessionData(['z' => null, 12 => 'numeric', 'a' => false], ['notice' => ['old']]);
@@ -127,6 +155,59 @@ final class SessionDataContractTest extends TestCase
         self::assertTrue($data->isEmpty());
         self::assertSame([], $data->all());
         self::assertSame([], $data->peekAllFlashes());
+    }
+
+    public function testBatchedFlashesAppendWithoutReplacingEitherGeneration(): void
+    {
+        $data = new SessionData(flashCurrent: ['notice' => ['old']]);
+        self::assertFalse($data->isEmpty());
+        self::assertTrue($data->hasFlashes('notice'));
+
+        $data->flash('notice', 'first');
+        $data->flash('notice', 'second');
+        $data->flashMany('notice', ['third', 'fourth']);
+        self::assertSame(['old', 'first', 'second', 'third', 'fourth'], $data->peekFlashes('notice'));
+
+        $restored = SessionData::fromArray($data->toArray());
+        self::assertSame(['first', 'second', 'third', 'fourth'], $restored->getFlashes('notice'));
+        self::assertTrue($restored->isEmpty());
+    }
+
+    public function testDebugInfoReportsOnlyCountsAcrossBothFlashGenerations(): void
+    {
+        $data = new SessionData(
+            ['user' => 'Ada', 'email' => 'ada@example.test'],
+            ['notice' => ['shown']],
+            ['notice' => ['queued'], 'warning' => ['pending']],
+        );
+
+        self::assertSame(['attributes' => 2, 'flashTypes' => 2], $data->__debugInfo());
+        self::assertSame(['shown', 'queued'], $data->peekAllFlashes()['notice']);
+    }
+
+    public function testNewFlashMakesAnAttributeFreeSessionNonEmptyUntilConsumed(): void
+    {
+        $data = new SessionData();
+        $data->flash('notice', 'saved');
+
+        self::assertFalse($data->isEmpty());
+        self::assertTrue($data->hasFlashes('notice'));
+        self::assertSame(['notice' => ['saved']], $data->getAllFlashes());
+        self::assertTrue($data->isEmpty());
+    }
+
+    public function testCountersReachEitherIntegerLimitAndAcceptAZeroStepAtThatLimit(): void
+    {
+        $data = new SessionData(['high' => PHP_INT_MAX - 1, 'low' => PHP_INT_MIN + 1]);
+
+        self::assertSame(PHP_INT_MAX, $data->increment('high'));
+        self::assertSame(PHP_INT_MAX, $data->increment('high', 0));
+        self::assertSame(PHP_INT_MIN, $data->decrement('low'));
+        self::assertSame(PHP_INT_MIN, $data->decrement('low', 0));
+        self::assertSame(PHP_INT_MAX - 1, $data->decrement('high'));
+        self::assertSame(PHP_INT_MAX, $data->decrement('high', -1));
+        self::assertSame(PHP_INT_MIN + 1, $data->increment('low'));
+        self::assertSame(PHP_INT_MIN, $data->increment('low', -1));
     }
 
     public function testSignedCountersAndMissingKeys(): void

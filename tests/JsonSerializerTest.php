@@ -26,6 +26,50 @@ final class JsonSerializerTest extends TestCase
         yield 'cannot fit an empty array' => [1, 1];
     }
 
+    public function testFalseFitsExactlyInSevenBytesIncludingArrayBrackets(): void
+    {
+        $serializer = new JsonSerializer(maxBytes: 7);
+        self::assertSame('[false]', $serializer->serialize([false]));
+        self::assertSame([false], $serializer->unserialize('[false]'));
+
+        $this->expectException(SerializationException::class);
+        (new JsonSerializer(maxBytes: 6))->serialize([false]);
+    }
+
+    public function testDefaultSizeLimitIncludesJsonDelimiters(): void
+    {
+        $serializer = new JsonSerializer();
+        $value = str_repeat('a', 1_048_576 - 4);
+        self::assertSame(1_048_576, strlen($serializer->serialize([$value])));
+
+        $this->expectException(SerializationException::class);
+        $serializer->serialize([$value . 'b']);
+    }
+
+    public function testDefaultDepthCountsTheRootArray(): void
+    {
+        $serializer = new JsonSerializer();
+        $json = str_repeat('[', 128) . '0' . str_repeat(']', 128);
+        self::assertSame($json, $serializer->serialize($serializer->unserialize($json)));
+
+        $this->expectException(SerializationException::class);
+        $serializer->unserialize('[' . $json . ']');
+    }
+
+    public function testMaximumSupportedDepthCanBeUsedInBothDirections(): void
+    {
+        $serializer = new JsonSerializer(maxDepth: 512);
+        $json = str_repeat('[', 512) . 'true' . str_repeat(']', 512);
+        self::assertSame($json, $serializer->serialize($serializer->unserialize($json)));
+    }
+
+    public function testExactBudgetForNullAndTrueInAJsonObject(): void
+    {
+        $json = '{"value":true,"other":null}';
+        $serializer = new JsonSerializer(maxBytes: strlen($json));
+        self::assertSame($json, $serializer->serialize($serializer->unserialize($json)));
+    }
+
     public function testRoundTripPreservesSupportedScalarTypesAndNestedArrays(): void
     {
         $serializer = new JsonSerializer();

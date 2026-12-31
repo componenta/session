@@ -93,6 +93,7 @@ final class SessionConfigurationAndSerializationTest extends TestCase
         yield 'associative allowlist' => [['probe' => SessionSerializationProbe::class], 10];
         yield 'non-class allowlist entry' => [[42], 10];
         yield 'empty class name' => [[''], 10];
+        yield 'embedded null in class name' => [["Invalid\0Name"], 10];
     }
 
     /** @param bool|array<array-key, mixed> $allowedClasses */
@@ -102,6 +103,67 @@ final class SessionConfigurationAndSerializationTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
 
         new PhpSerializer($allowedClasses, $depth);
+    }
+
+    public function testExplicitAllowlistRejectsUnlistedObjectsOnWrite(): void
+    {
+        $serializer = new PhpSerializer([SessionSerializationProbe::class]);
+
+        $this->expectException(SerializationException::class);
+        $serializer->serialize(['value' => new \stdClass()]);
+    }
+
+    public function testDefaultPhpDepthLimitAllowsExactly512Levels(): void
+    {
+        $serializer = new PhpSerializer();
+        $data = [];
+        for ($level = 1; $level < 512; ++$level) {
+            $data = [$data];
+        }
+        self::assertSame(serialize($data), $serializer->serialize($data));
+
+        $this->expectException(SerializationException::class);
+        $serializer->serialize([$data]);
+    }
+
+    public function testAnAllowedObjectCountsAsOneNestingLevel(): void
+    {
+        $entry = (object) ['name' => 'example'];
+        $serializer = new PhpSerializer([\stdClass::class], maxDepth: 2);
+        self::assertEquals([$entry], $serializer->unserialize($serializer->serialize([$entry])));
+
+        $this->expectException(SerializationException::class);
+        (new PhpSerializer([\stdClass::class], maxDepth: 1))->serialize([$entry]);
+    }
+
+    public function testRepeatedReferencesDoNotHideAnUnsupportedSibling(): void
+    {
+        $shared = ['item'];
+        $allowed = new \stdClass();
+        $data = [0, &$shared, &$shared, $allowed, $allowed, new SessionSerializationProbe()];
+
+        $this->expectException(SerializationException::class);
+        (new PhpSerializer([\stdClass::class]))->serialize($data);
+    }
+
+    public function testValidSerializedFalseIsReportedAsAnInvalidSessionShape(): void
+    {
+        try {
+            (new PhpSerializer())->unserialize('b:0;');
+            self::fail('A scalar cannot represent a session.');
+        } catch (SerializationException $failure) {
+            self::assertInstanceOf(\UnexpectedValueException::class, $failure->getPrevious());
+        }
+    }
+
+    public function testMalformedPhpInputPreservesTheNativeDiagnostic(): void
+    {
+        try {
+            (new PhpSerializer())->unserialize('a:1:{');
+            self::fail('Truncated input must be rejected.');
+        } catch (SerializationException $failure) {
+            self::assertInstanceOf(\ErrorException::class, $failure->getPrevious());
+        }
     }
 
     public function testEmptyPhpSessionArrayRoundTrips(): void

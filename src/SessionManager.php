@@ -12,6 +12,8 @@ use Componenta\Session\Serializer\SessionSerializerInterface;
 use Componenta\Session\Storage\VersionedSessionStorageInterface;
 use Psr\Clock\ClockInterface;
 
+use function min;
+
 final class SessionManager implements SessionManagerInterface
 {
     private const string METADATA_KEY = '_meta';

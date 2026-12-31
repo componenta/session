@@ -15,6 +15,7 @@ use Componenta\Session\SessionData;
 use Componenta\Session\SessionId;
 use Componenta\Session\SessionIdGeneratorInterface;
 use Componenta\Session\SessionManager;
+use Componenta\Session\SessionMetadata;
 use Componenta\Session\Storage\ArraySessionStorage;
 use Nyholm\Psr7\Response;
 use Nyholm\Psr7\ServerRequest;
@@ -46,6 +47,12 @@ final class SessionAuditRegressionTest extends TestCase
         $manager->save($session);
     }
 
+    public function testStoredActivityCannotPrecedeSessionCreation(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        SessionMetadata::fromArray(['created_at' => 101, 'last_used_at' => 100]);
+    }
+
     public function testCorruptMetadataDoesNotStartANewLifetime(): void
     {
         $storage = new ArraySessionStorage();
@@ -55,6 +62,22 @@ final class SessionAuditRegressionTest extends TestCase
         ]), 60);
         $this->expectException(SessionException::class);
         (new SessionManager($storage))->start($id);
+    }
+
+    public function testIncompleteStoredRecordIsReportedWithoutOverwritingIt(): void
+    {
+        $storage = new ArraySessionStorage();
+        $id = new SessionId('existing');
+        $raw = '{"_meta":{"created_at":100,"last_used_at":100}}';
+        $storage->write($id, $raw, 60);
+
+        try {
+            (new SessionManager($storage))->start($id);
+            self::fail('An incomplete session record was accepted.');
+        } catch (SessionException $failure) {
+            self::assertInstanceOf(\UnexpectedValueException::class, $failure->getPrevious());
+            self::assertSame($raw, $storage->read($id));
+        }
     }
 
     public function testForeignSessionCannotDeleteExistingRecord(): void
@@ -69,6 +92,20 @@ final class SessionAuditRegressionTest extends TestCase
         } catch (SessionConflictException) {
             self::assertTrue($storage->exists($session->id));
         }
+    }
+
+    public function testDestroyingAnUnpublishedSessionClearsItAndPreventsPublication(): void
+    {
+        $storage = new ArraySessionStorage();
+        $manager = new SessionManager($storage);
+        $session = $manager->start();
+        $session->data->set('name', 'example');
+        $manager->destroy($session);
+        self::assertFalse($session->data->has('name'));
+        $manager->destroy($session);
+        $manager->save($session);
+        self::assertTrue($manager->isDestroyed($session));
+        self::assertFalse($storage->exists($session->id));
     }
 
     public function testDestroyUnpublishedSessionDoesNotDeleteOtherRecord(): void
@@ -129,6 +166,34 @@ final class SessionAuditRegressionTest extends TestCase
         SessionData::fromArray(['_attributes' => [], '_flash' => ['notice' => [123]]]);
     }
 
+    public function testStoredTimestampsRoundTripWithoutAnInjectedTime(): void
+    {
+        $timestamps = ['created_at' => 100, 'last_used_at' => 120];
+        $metadata = SessionMetadata::fromArray($timestamps);
+        $metadata->touch(new \DateTimeImmutable('@110'));
+        self::assertSame($timestamps, $metadata->toArray());
+
+        $this->expectException(\InvalidArgumentException::class);
+        SessionMetadata::fromArray(['created_at' => 100]);
+    }
+
+    public function testShorterAbsoluteLifetimeAppliesEvenAfterRecentActivity(): void
+    {
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $storage = new ArraySessionStorage($clock);
+        $original = new SessionManager($storage, clock: $clock);
+        $session = $original->start();
+        $clock->advance('+19 seconds');
+        $original->save($session);
+        $clock->advance('+1 second');
+
+        $config = new SessionConfig(absoluteLifetime: 20);
+        $stricter = new SessionManager($storage, config: $config, clock: $clock);
+        self::assertTrue($storage->exists($session->id));
+        self::assertFalse($session->id->equals($stricter->start($session->id)->id));
+        self::assertTrue($storage->exists($session->id));
+    }
+
     public function testReducedIdleLifetimeRejectsPreviouslyLongerLivedRecord(): void
     {
         $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
@@ -140,6 +205,23 @@ final class SessionAuditRegressionTest extends TestCase
         $stricter = new SessionManager($storage, config: new SessionConfig(ttl: 20), clock: $clock);
         self::assertTrue($storage->exists($session->id));
         self::assertFalse($session->id->equals($stricter->start($session->id)->id));
+    }
+
+    public function testSaveAndRotationRefreshTheLiveSessionActivity(): void
+    {
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $manager = new SessionManager(new ArraySessionStorage($clock), clock: $clock);
+        $session = $manager->start();
+        $created = $session->metadata->createdAt;
+
+        $clock->advance('+1 minute');
+        $manager->save($session);
+        self::assertEquals($clock->now(), $session->metadata->lastUsedAt);
+
+        $clock->advance('+1 minute');
+        $manager->regenerate($session);
+        self::assertEquals($clock->now(), $session->metadata->lastUsedAt);
+        self::assertEquals($created, $session->metadata->createdAt);
     }
 
     public function testSuccessfulSavePersistsLatestActivityTimestamp(): void

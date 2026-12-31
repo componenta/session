@@ -81,6 +81,15 @@ final class SessionIdTest extends TestCase
         new SessionIdGenerator(SessionIdGenerator::MAX_BYTES + 1);
     }
 
+    public function testRestoringAnIdentifierRequiresAStringValue(): void
+    {
+        $class = SessionId::class;
+        $payload = sprintf('O:%d:"%s":1:{s:5:"value";i:42;}', strlen($class), $class);
+
+        $this->expectException(InvalidSessionIdException::class);
+        unserialize($payload, ['allowed_classes' => [SessionId::class]]);
+    }
+
     public function testSerializedIdentifierRoundTripsAndKeepsInvariant(): void
     {
         $id = new SessionId('opaque');

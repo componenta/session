@@ -17,6 +17,30 @@ use PHPUnit\Framework\TestCase;
 
 final class SessionManagerFailureTest extends TestCase
 {
+    public function testManagerExposesTheDefaultLifetimesAndCollectionPolicy(): void
+    {
+        $config = (new SessionManager(new ArraySessionStorage()))->getConfig();
+
+        self::assertSame(3600, $config->ttl);
+        self::assertSame(86400, $config->absoluteLifetime);
+        self::assertSame(3600, $config->gcMaxLifetime);
+        self::assertSame(1, $config->gcProbability);
+    }
+
+    public function testOneSecondLifetimesExpireExactlyAtTheDeadline(): void
+    {
+        $clock = new FrozenClock('2030-01-01', 'UTC');
+        $config = new SessionConfig(ttl: 1, gcMaxLifetime: 1, absoluteLifetime: 1);
+        $manager = new SessionManager(new ArraySessionStorage($clock), config: $config, clock: $clock);
+        $session = $manager->start();
+        $manager->save($session);
+
+        $clock->advance('+1 second');
+
+        self::assertSame(1, $manager->gc());
+        self::assertFalse($session->id->equals($manager->start($session->id)->id));
+    }
+
     public function testFailedSerializationDoesNotPublishAndAllowsCorrectedSave(): void
     {
         $clock = new FrozenClock('2030-01-01', 'UTC');
@@ -129,6 +153,21 @@ final class SessionManagerFailureTest extends TestCase
 
         $this->expectException(SessionConflictException::class);
         $manager->regenerate($first);
+    }
+
+    public function testRepeatingDestroyDoesNotRevokeALaterRecordWithTheSameId(): void
+    {
+        $storage = new ArraySessionStorage();
+        $manager = new SessionManager($storage);
+        $session = $manager->start();
+        $manager->save($session);
+        $manager->destroy($session);
+        $storage->write($session->id, 'later record', 60);
+
+        $manager->destroy($session);
+
+        self::assertTrue($manager->isDestroyed($session));
+        self::assertSame('later record', $storage->read($session->id));
     }
 
     public function testForeignObjectCannotBeSavedOrRotated(): void

@@ -15,6 +15,39 @@ use PHPUnit\Framework\TestCase;
 
 final class SessionDeadlineTest extends TestCase
 {
+    public function testUnrepresentableDeadlinesSaturateWithoutLosingTheSession(): void
+    {
+        $clock = new FrozenClock('2030-01-01', 'UTC');
+        $storage = new ArraySessionStorage($clock);
+        $config = new SessionConfig(ttl: PHP_INT_MAX, absoluteLifetime: PHP_INT_MAX);
+        $manager = new SessionManager($storage, config: $config, clock: $clock);
+        $session = $manager->start();
+        $session->data->set('name', 'Ada');
+
+        $manager->save($session);
+
+        self::assertSame(PHP_INT_MAX, $storage->all()[$session->id->value]['expires']);
+        $clock->advance('+1 second');
+        self::assertSame('Ada', $manager->start($session->id)->data->getString('name'));
+    }
+
+    public function testFirstSaveAtTheAbsoluteDeadlineDoesNotPublishTheSession(): void
+    {
+        $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
+        $storage = new ArraySessionStorage($clock);
+        $manager = new SessionManager($storage, config: new SessionConfig(absoluteLifetime: 10), clock: $clock);
+        $session = $manager->start();
+        $clock->advance('+10 seconds');
+
+        try {
+            $manager->save($session);
+            self::fail('An expired session was published.');
+        } catch (SessionConflictException $failure) {
+            self::assertStringContainsString('expiration deadline', $failure->getMessage());
+            self::assertFalse($storage->exists($session->id));
+        }
+    }
+
     public function testDelayedStorageCannotExtendAnUnpublishedSessionDeadline(): void
     {
         $clock = new FrozenClock('2030-01-01T00:00:00Z', 'UTC');
